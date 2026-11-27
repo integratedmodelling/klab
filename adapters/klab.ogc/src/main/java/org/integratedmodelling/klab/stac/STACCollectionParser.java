@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.*;
 import java.util.function.Predicate;
 
+import org.hortonmachine.gears.io.stac.auth.HMStacAccess;
+
 import org.integratedmodelling.klab.api.data.IGeometry;
 import org.integratedmodelling.klab.common.Geometry;
 import org.integratedmodelling.klab.common.GeometryBuilder;
@@ -135,13 +137,13 @@ public class STACCollectionParser {
     }
 
     private static JSONObject readAssetInformationFromCollection(String collectionUrl, JSONObject collection, String assetId,
-            Predicate<JSONObject> predicate) throws KlabResourceAccessException {
+            Predicate<JSONObject> predicate, HMStacAccess access) throws KlabResourceAccessException {
         if ((assetId == null) == (predicate == null)) {
             throw new KlabResourceAccessException("Exactly one of assetId or predicate must be provided");
         }
         String collectionId = collection.getString("id");
         String catalogUrl = STACUtils.getCatalogUrl(collectionUrl, collectionId, collection);
-        JSONObject catalogData = STACUtils.requestMetadata(catalogUrl, "catalog");
+        JSONObject catalogData = STACUtils.requestMetadata(catalogUrl, "catalog", access);
 
         Optional<String> searchEndpoint = STACUtils.containsLinkTo(catalogData, "search")
                 ? STACUtils.getLinkTo(catalogData, "search")
@@ -162,7 +164,7 @@ public class STACCollectionParser {
                 throw new KlabResourceNotFoundException("Cannot find items at STAC collection \"" + collectionUrl + "\"");
             }
             String itemUrl = STACUtils.resolveHref(collectionUrl, itemHref.get());
-            JSONObject itemData = STACUtils.requestMetadata(itemUrl, "feature");
+            JSONObject itemData = STACUtils.requestMetadata(itemUrl, "feature", access);
             JSONObject assetInfo = findAsset(itemData.optJSONObject("assets"), assetId, predicate);
             if (assetInfo != null) {
                 return resolveAssetHrefs(assetInfo, itemUrl);
@@ -174,7 +176,7 @@ public class STACCollectionParser {
                 .put("bbox", new JSONArray().put(-180.0).put(-90.0).put(180.0).put(90.0))
                 .put("collections", new JSONArray().put(collectionId));
 
-        HttpResponse<JsonNode> response = STACAccess.postJson(searchEndpoint.get(), searchPayload);
+        HttpResponse<JsonNode> response = STACAccess.postJson(access, searchEndpoint.get(), searchPayload);
 
         if (!response.isSuccess()) {
             throw new KlabResourceAccessException("Unable to import collection, Search failed"); 
@@ -215,7 +217,12 @@ public class STACCollectionParser {
      */
     public static JSONObject readAssetInformationFromCollection(String collectionUrl, JSONObject collection, String assetId)
             throws KlabResourceAccessException {
-        return readAssetInformationFromCollection(collectionUrl, collection, assetId, null);
+        return readAssetInformationFromCollection(collectionUrl, collection, assetId, STACAccess.get());
+    }
+
+    static JSONObject readAssetInformationFromCollection(String collectionUrl, JSONObject collection, String assetId,
+            HMStacAccess access) throws KlabResourceAccessException {
+        return readAssetInformationFromCollection(collectionUrl, collection, assetId, null, access);
     }
 
     /**
@@ -229,6 +236,11 @@ public class STACCollectionParser {
      */
     public static JSONObject readAssetInformationFromCollection(String collectionUrl, JSONObject collection,
             Predicate<JSONObject> predicate) throws KlabResourceAccessException {
-        return readAssetInformationFromCollection(collectionUrl, collection, null, predicate);
+        return readAssetInformationFromCollection(collectionUrl, collection, predicate, STACAccess.get());
+    }
+
+    static JSONObject readAssetInformationFromCollection(String collectionUrl, JSONObject collection,
+            Predicate<JSONObject> predicate, HMStacAccess access) throws KlabResourceAccessException {
+        return readAssetInformationFromCollection(collectionUrl, collection, null, predicate, access);
     }
 }

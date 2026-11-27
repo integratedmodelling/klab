@@ -15,6 +15,7 @@ import org.hortonmachine.gears.io.stac.HMStacAsset;
 import org.hortonmachine.gears.io.stac.HMStacCollection;
 import org.hortonmachine.gears.io.stac.HMStacItem;
 import org.hortonmachine.gears.io.stac.HMStacManager;
+import org.hortonmachine.gears.io.stac.auth.HMStacAccess;
 import org.hortonmachine.gears.libs.monitor.DummyProgressMonitor;
 import org.integratedmodelling.kim.api.IParameters;
 import org.integratedmodelling.klab.Logging;
@@ -64,8 +65,9 @@ public class STACImporter implements IResourceImporter {
      */
     private void importCollection(List<Builder> ret, IParameters<String> parameters, IProject project, IMonitor monitor,
             HMStacManager manager, HMStacCollection hmCollection) throws Exception {
+        HMStacAccess access = STACAccess.forMonitor(monitor);
         String collectionUrl = parameters.get("collection", String.class);
-        JSONObject collectionData = STACUtils.requestMetadata(collectionUrl, "collection");
+        JSONObject collectionData = STACUtils.requestMetadata(collectionUrl, "collection", access);
         String collectionId = STACCollectionParser.readCollectionId(collectionData);
         parameters.put("collectionId", collectionId);
 
@@ -95,7 +97,7 @@ public class STACImporter implements IResourceImporter {
         This is only for the part, to check the Asset is under an S3 Bucket
          */
         if (assetId != null) {
-            JSONObject assetNode = STACCollectionParser.readAssetInformationFromCollection(collectionUrl, collectionData, assetId);
+            JSONObject assetNode = STACCollectionParser.readAssetInformationFromCollection(collectionUrl, collectionData, assetId, access);
             //assetData = assetNode.getJSONObject(assetId);
             assetData = (JSONObject) assetNode.toMap()
             	    .values()
@@ -194,7 +196,7 @@ public class STACImporter implements IResourceImporter {
         } else {
             String catalogUrl = STACUtils.getCatalogUrl(collectionUrl, collectionId, collectionData);
             try (HMStacManager catalogManager = new HMStacManager(catalogUrl, new DummyProgressMonitor())) {
-                catalogManager.setAccess(STACAccess.get());
+                catalogManager.setAccess(STACAccess.forMonitor(monitor));
                 catalogManager.open();
                 assets = readAssets(collectionData, catalogManager, catalogManager.getCollectionByURL(collectionUrl));
             }
@@ -283,13 +285,14 @@ public class STACImporter implements IResourceImporter {
             IMonitor monitor) {
         List<Builder> ret = new ArrayList<>();
         String location = collectionUrl;
+        HMStacAccess access = STACAccess.forMonitor(monitor);
         try {
             monitor.info("Beginning STAC import from " + location);
 
             // s3:// addresses (static catalogs on buckets) are used through their https url
-            String httpUrl = S3URLUtils.isS3Endpoint(location) ? STACAccess.toHttpUrl(location) : location;
+            String httpUrl = S3URLUtils.isS3Endpoint(location) ? STACAccess.toHttpUrl(access, location) : location;
 
-            if (isCollectionDocument(httpUrl)) {
+            if (isCollectionDocument(httpUrl, access)) {
                 importCollection(ret, bulkParameters(userData, httpUrl), project, monitor);
                 monitor.info("STAC: imported collection " + httpUrl);
             } else {
@@ -313,7 +316,7 @@ public class STACImporter implements IResourceImporter {
     private void importCatalog(List<Builder> ret, String catalogUrl, IParameters<String> userData, IProject project,
             IMonitor monitor) throws Exception {
         try (HMStacManager manager = new HMStacManager(catalogUrl, new DummyProgressMonitor())) {
-            manager.setAccess(STACAccess.get());
+            manager.setAccess(STACAccess.forMonitor(monitor));
             manager.open();
             List<HMStacCollection> collections = manager.getCollections();
             if (collections.isEmpty()) {
@@ -355,9 +358,9 @@ public class STACImporter implements IResourceImporter {
      *         bucket listings, unreachable addresses) is left to the catalog discovery, which reports its own
      *         errors.
      */
-    private static boolean isCollectionDocument(String httpUrl) {
+    private static boolean isCollectionDocument(String httpUrl, HMStacAccess access) {
         try {
-            JSONObject data = STACAccess.getJson(httpUrl);
+            JSONObject data = STACAccess.getJson(access, httpUrl);
             return data.has("type") && "collection".equalsIgnoreCase(data.getString("type"));
         } catch (Exception e) {
             return false;

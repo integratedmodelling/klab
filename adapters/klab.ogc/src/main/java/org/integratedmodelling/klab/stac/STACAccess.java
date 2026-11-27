@@ -5,6 +5,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.Map;
+import java.util.Set;
 
 import org.hortonmachine.gears.io.stac.auth.HMHttpAuthentication;
 import org.hortonmachine.gears.io.stac.auth.HMS3Authentication;
@@ -15,7 +16,9 @@ import org.hortonmachine.gears.io.stac.auth.IHMStacAuthentication;
 import org.integratedmodelling.kim.api.IParameters;
 import org.integratedmodelling.klab.Authentication;
 import org.integratedmodelling.klab.Logging;
+import org.integratedmodelling.klab.api.auth.IIdentity;
 import org.integratedmodelling.klab.api.auth.IUserIdentity;
+import org.integratedmodelling.klab.api.runtime.monitoring.IMonitor;
 import org.integratedmodelling.klab.exceptions.KlabResourceAccessException;
 import org.integratedmodelling.klab.rest.ExternalAuthenticationCredentials;
 import org.integratedmodelling.klab.rest.Group;
@@ -57,19 +60,24 @@ public class STACAccess {
     private STACAccess() {
     }
 
-    /**
-     * @return the groups of the user of the engine, empty if not authenticated.
-     */
-    public static Collection<Group> getUserGroups() {
-        IUserIdentity user = Authentication.INSTANCE.getAuthenticatedIdentity(IUserIdentity.class);
-        return user != null && user.getGroups() != null ? user.getGroups() : java.util.Collections.emptySet();
+    /** @return access without user credentials for calls that have no user context. */
+    public static HMStacAccess get() {
+        return get(null);
     }
 
-    /**
-     * @return the access with the authentications of the user of the engine.
-     */
-    public static HMStacAccess get() {
-        return build(getUserGroups());
+    /** @return access using the credentials of the supplied user's groups. */
+    public static HMStacAccess get(IUserIdentity user) {
+        Set<Group> groups = user == null ? null : user.getGroups();
+        return build(groups == null ? Set.of() : groups);
+    }
+
+    static HMStacAccess forMonitor(IMonitor monitor) {
+        return get(userFromMonitor(monitor));
+    }
+
+    static IUserIdentity userFromMonitor(IMonitor monitor) {
+        IIdentity identity = monitor == null ? null : monitor.getIdentity();
+        return IIdentity.findParent(identity, IUserIdentity.class);
     }
 
     /**
@@ -77,10 +85,11 @@ public class STACAccess {
      * S3 compatible service of the <code>s3EndpointUrl</code> parameter.
      *
      * @param parameters the parameters of the resource.
+     * @param user the user of the observation session, if present.
      * @return the access.
      */
-    public static HMStacAccess forResource(IParameters<String> parameters) {
-        HMStacAccess access = get();
+    public static HMStacAccess forResource(IParameters<String> parameters, IUserIdentity user) {
+        HMStacAccess access = get(user);
         String endpoint = parameters != null ? parameters.get("s3EndpointUrl", String.class) : null;
         if (endpoint != null && endpoint.startsWith("http")) {
             ExternalAuthenticationCredentials credentials = Authentication.INSTANCE.getCredentials(endpoint);
@@ -196,12 +205,13 @@ public class STACAccess {
     }
 
     /**
+     * @param access the access.
      * @param url an address, also s3://.
      * @return the address usable by http clients, as the https one of an s3 object.
      */
-    public static String toHttpUrl(String url) {
+    public static String toHttpUrl(HMStacAccess access, String url) {
         try {
-            return get().toHttpUrl(url);
+            return access.toHttpUrl(url);
         } catch (IllegalArgumentException e) {
             throw new KlabResourceAccessException("Cannot access " + url + ": " + e.getMessage());
         }
@@ -225,22 +235,23 @@ public class STACAccess {
     /**
      * Read a json document, with authentication if needed.
      *
+     * @param access the access.
      * @param url the address, also s3://.
      * @return the json object.
      */
-    public static JSONObject getJson(String url) {
-        return new JSONObject(readString(get(), url));
+    public static JSONObject getJson(HMStacAccess access, String url) {
+        return new JSONObject(readString(access, url));
     }
 
     /**
      * POST a json document, as the STAC searches, with the authentication of the address if needed.
      *
+     * @param access the access.
      * @param url the address.
      * @param payload the json to send.
      * @return the response.
      */
-    public static HttpResponse<JsonNode> postJson(String url, JSONObject payload) {
-        HMStacAccess access = get();
+    public static HttpResponse<JsonNode> postJson(HMStacAccess access, String url, JSONObject payload) {
         IHMStacAuthentication authentication = access.getAuthentication(url);
         String httpUrl = access.toHttpUrl(url);
         HttpRequestWithBody request = Unirest.post(httpUrl).header("Content-Type", "application/json");

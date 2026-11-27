@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 import org.geotools.data.geojson.GeoJSONReader;
+import org.hortonmachine.gears.io.stac.auth.HMStacAccess;
 import org.integratedmodelling.kim.api.IParameters;
 import org.integratedmodelling.klab.api.provenance.IArtifact.Type;
 import org.integratedmodelling.klab.exceptions.KlabResourceAccessException;
@@ -79,9 +80,13 @@ public class STACUtils {
      * @return the document.
      */
     public static JSONObject requestMetadata(String collectionUrl, String type) {
+        return requestMetadata(collectionUrl, type, STACAccess.get());
+    }
+
+    public static JSONObject requestMetadata(String collectionUrl, String type, HMStacAccess access) {
         JSONObject data;
         try {
-            data = STACAccess.getJson(collectionUrl);
+            data = STACAccess.getJson(access, collectionUrl);
         } catch (KlabResourceAccessException e) {
             throw new KlabResourceAccessException("Cannot access the " + type + " at " + collectionUrl + ": " + e.getMessage());
         } catch (Exception e) {

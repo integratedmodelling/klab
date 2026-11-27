@@ -41,11 +41,16 @@ public class STACFeatureExtension {
 	
 	
 	public static FeatureSource<SimpleFeatureType, SimpleFeature> getFeatures(JSONObject assetNode) throws Exception {
+        return getFeatures(assetNode, STACAccess.get());
+    }
+
+    public static FeatureSource<SimpleFeatureType, SimpleFeature> getFeatures(JSONObject assetNode, HMStacAccess access)
+            throws Exception {
 		List<SimpleFeature> featureList = new ArrayList<>();
 		
 		String href =assetNode.get("href").toString();
 		// with the authentication of the user if needed
-	    JSONObject body = STACAccess.getJson(href);
+	    JSONObject body = STACAccess.getJson(access, href);
 	    JSONArray features = body.getJSONArray("features");
 	    Iterator<Object> featureIterator = features.iterator();
 
@@ -67,6 +72,11 @@ public class STACFeatureExtension {
 	}
 	
 	public static FeatureSource<SimpleFeatureType, SimpleFeature> getFeatures(List<HMStacAsset> assets) throws Exception {
+        return getFeatures(assets, STACAccess.get());
+    }
+
+    public static FeatureSource<SimpleFeatureType, SimpleFeature> getFeatures(List<HMStacAsset> assets,
+            HMStacAccess fallbackAccess) throws Exception {
 		List<SimpleFeature> featureList = new ArrayList<>();
 		CoordinateReferenceSystem targetCRS = HMCrsRegistry.INSTANCE.getCrs("4326");
 		SimpleFeatureType type4326 = null;
@@ -74,7 +84,7 @@ public class STACFeatureExtension {
 		for (HMStacAsset asset : assets) {
 			String href = asset.getAssetNode().get("href").asString();
 			// through the access of the asset (authentication, s3), else the one of the user
-			HMStacAccess access = asset.getAccess() != null ? asset.getAccess() : STACAccess.get();
+			HMStacAccess access = asset.getAccess() != null ? asset.getAccess() : fallbackAccess;
 		    JSONObject body = new JSONObject(STACAccess.readString(access, href));
 		    // GeoJSON is in WGS84 if the asset doesn't declare otherwise
 		    Integer assetEpsg = asset.getEpsg() != null ? asset.getEpsg() : 4326;
@@ -149,6 +159,11 @@ public class STACFeatureExtension {
 	
 	
 	public static FeatureSource<SimpleFeatureType, SimpleFeature> getFeatures(JSONObject catalogData, String collectionId, List<Double> bbox, ITimeInstant start, ITimeInstant end) throws Exception {
+        return getFeatures(catalogData, collectionId, bbox, start, end, STACAccess.get());
+    }
+
+    public static FeatureSource<SimpleFeatureType, SimpleFeature> getFeatures(JSONObject catalogData, String collectionId,
+            List<Double> bbox, ITimeInstant start, ITimeInstant end, HMStacAccess access) throws Exception {
 		
 		String searchEndpoint = STACUtils.getLinkTo(catalogData, "search")
 		        .orElseThrow(() -> new Exception("Search Link not found for the Catalog"));
@@ -167,7 +182,7 @@ public class STACFeatureExtension {
 
 		while (searchEndpoint != null) {
 
-		    HttpResponse<JsonNode> response = STACAccess.postJson(searchEndpoint, searchPayload);
+		    HttpResponse<JsonNode> response = STACAccess.postJson(access, searchEndpoint, searchPayload);
 
 		    JSONObject body = response.getBody().getObject();
 		    JSONArray features = body.getJSONArray("features");

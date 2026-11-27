@@ -217,13 +217,16 @@ public class STACEncoder implements IResourceEncoder {
     public void getEncodedData(IResource resource, Map<String, String> urnParameters, IGeometry geometry, Builder builder,
             IContextualizationScope scope) {
 
+        var session = scope.getSession();
+        var user = session == null ? STACAccess.userFromMonitor(scope.getMonitor()) : session.getUser();
+        HMStacAccess access = STACAccess.forResource(resource.getParameters(), user);
         String COGURL = null;
         // also the resources imported with the old schema (catalogUrl + collectionId)
         String collectionUrl = STACUtils.getCollectionUrl(resource.getParameters());
-        JSONObject collectionData = STACUtils.requestMetadata(collectionUrl, "collection");
+        JSONObject collectionData = STACUtils.requestMetadata(collectionUrl, "collection", access);
         String collectionId = collectionData.getString("id");
         String catalogUrl = STACUtils.getCatalogUrl(collectionUrl, collectionId, collectionData);
-        JSONObject catalogData = STACUtils.requestMetadata(catalogUrl, "catalog");
+        JSONObject catalogData = STACUtils.requestMetadata(catalogUrl, "catalog", access);
         Integer bandIndex = resource.getParameters().get("band", Integer.class);
         String assetId = resource.getParameters().get("asset", String.class);
         boolean hasSearchOption = STACUtils.containsLinkTo(catalogData, "search");
@@ -236,8 +239,6 @@ public class STACEncoder implements IResourceEncoder {
         IGrid grid = space.getGrid();
         
         LogProgressMonitor lpm = new LogProgressMonitor();
-        // the authentications of the user (URL_AUTH_KEYS) for catalog, items and assets, s3 included
-        HMStacAccess access = STACAccess.forResource(resource.getParameters());
         HMStacManager manager = new HMStacManager(catalogUrl, lpm);
         manager.setAccess(access);
         HMStacCollection collection = null;
@@ -371,7 +372,7 @@ public class STACEncoder implements IResourceEncoder {
                 	    .filter(assetPredicate)
                 	    .toList();
                 scope.getMonitor().debug("Found " + assets.size() + " Assets to get the requested geometry");
-                var source = STACFeatureExtension.getFeatures(assets);
+                var source = STACFeatureExtension.getFeatures(assets, access);
                 encoder = new VectorEncoder();
                 ((VectorEncoder) encoder).encodeFromFeatures(source, resource, urnParameters, geometry, builder, scope);
                 manager.close();
@@ -446,7 +447,7 @@ public class STACEncoder implements IResourceEncoder {
                             throw new KlabIllegalStateException("No STAC assets found for this context");
                         }
                         scope.getMonitor().debug("Found " + assets.size() + " assets for the requested geometry");
-                        source = STACFeatureExtension.getFeatures(assets);
+                        source = STACFeatureExtension.getFeatures(assets, access);
                     } else {
                         List<SimpleFeature> features = items.stream().map(HMStacItem::getFeature).toList();
                         SimpleFeatureType featureType = features.get(0).getFeatureType();
@@ -548,7 +549,7 @@ public class STACEncoder implements IResourceEncoder {
                         		bboxLL.get(2),
                         		bboxLL.get(1),
                         		bboxLL.get(3)), effectiveTime.getStart(),
-                                effectiveTime.getEnd());
+                                effectiveTime.getEnd(), access);
                     } catch (Exception e) {
                         manager.close();
                         throw new KlabResourceAccessException("Cannot extract features from STAC Collection - " + e.getMessage());
@@ -569,7 +570,7 @@ public class STACEncoder implements IResourceEncoder {
                     	    .toList();
                     scope.getMonitor().debug("Found " + assets.size() + " Assets to get the requested geometry");
                     try {
-                        source = STACFeatureExtension.getFeatures(assets);
+                        source = STACFeatureExtension.getFeatures(assets, access);
                         encoder = new VectorEncoder();
                         ((VectorEncoder) encoder).encodeFromFeatures(source, resource, urnParameters, geometry, builder, scope);
                     } catch (Exception e) {

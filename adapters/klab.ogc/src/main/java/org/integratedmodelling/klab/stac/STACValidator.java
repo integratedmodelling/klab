@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import org.geotools.api.feature.type.AttributeDescriptor;
+import org.hortonmachine.gears.io.stac.auth.HMStacAccess;
 import org.integratedmodelling.kim.api.IParameters;
 import org.integratedmodelling.klab.api.data.IGeometry;
 import org.integratedmodelling.klab.api.data.IResource;
@@ -47,14 +48,15 @@ public class STACValidator implements IResourceValidator {
         if (!canHandle(null, userData)) {
             throw new IllegalArgumentException("STAC specifications are invalid or incomplete");
         }
+        HMStacAccess access = STACAccess.forMonitor(monitor);
         String collectionUrl = userData.get("collection", String.class);
         if (S3URLUtils.isS3Endpoint(collectionUrl)) {
             // s3:// collections (static catalogs on buckets) are used through their https url
-            collectionUrl = STACAccess.toHttpUrl(collectionUrl);
+            collectionUrl = STACAccess.toHttpUrl(access, collectionUrl);
             userData.put("collection", collectionUrl);
         }
         String collectionId = userData.get("collectionId", String.class);
-        JSONObject collectionData = STACUtils.requestMetadata(collectionUrl, "collection");
+        JSONObject collectionData = STACUtils.requestMetadata(collectionUrl, "collection", access);
         if (collectionId == null) {
             collectionId = collectionData.getString("id");
             userData.put("collectionId", collectionId);
@@ -78,7 +80,7 @@ public class STACValidator implements IResourceValidator {
 	        		throw new KlabIllegalArgumentException("STAC asset and cog URL both shouldn't be provided while importing");
 	        	}
 	            String requestedAssetId = userData.get("asset", String.class);
-	            assetNode = STACCollectionParser.readAssetInformationFromCollection(collectionUrl, collectionData, requestedAssetId);
+	            assetNode = STACCollectionParser.readAssetInformationFromCollection(collectionUrl, collectionData, requestedAssetId, access);
 	        }
 	        
 	        if (userData.contains("jsonSelector")) {
@@ -93,7 +95,7 @@ public class STACValidator implements IResourceValidator {
 	            Predicate<JSONObject> predicate = STACPathExpression.STACAssetPredicate
 	                    .fromKongJsonObject(userData.get("jsonSelector", String.class), userData.get("jsonValue", String.class));
 	
-	            assetNode = STACCollectionParser.readAssetInformationFromCollection(collectionUrl, collectionData, predicate);
+	            assetNode = STACCollectionParser.readAssetInformationFromCollection(collectionUrl, collectionData, predicate, access);
 	
 	        }
 	        
@@ -107,7 +109,8 @@ public class STACValidator implements IResourceValidator {
 	        		monitor.info("Targetting Vector Assets from STAC Items");
 	        		Map<String, Class<?>> attributeTypes = new HashMap<>();
 	        		try {
-	        			var source = STACFeatureExtension.getFeatures(assetNode.getJSONObject(assetNode.keys().next()));
+					var source = STACFeatureExtension.getFeatures(
+					        assetNode.getJSONObject(assetNode.keys().next()), access);
 		        		
 		        		String geomName = source.getSchema().getGeometryDescriptor().getName().toString();
 		        		for (AttributeDescriptor ad : source.getSchema().getAttributeDescriptors()) {
@@ -135,7 +138,7 @@ public class STACValidator implements IResourceValidator {
         String href = asset.getString("href");
         // legacy credentials of known S3 compatible services, only if no authentication of the user
         // (URL_AUTH_KEYS) applies to the asset
-        if (S3URLUtils.isS3Endpoint(href) && !STACAccess.get().isAuthenticated(href)) {
+        if (S3URLUtils.isS3Endpoint(href) && !access.isAuthenticated(href)) {
         	if (href.contains("waw3")) {
         		userData.put("s3EndpointUrl", "https://s3.waw3-1.cloudferro.com");
         	} else if (href.contains("waw4")) {
