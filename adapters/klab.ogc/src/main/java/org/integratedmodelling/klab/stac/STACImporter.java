@@ -177,7 +177,8 @@ public class STACImporter implements IResourceImporter {
      *
      * <p>The asset keys are those of the collection, for static catalogs that have them, else those of the first
      * item, which are assumed to be the same in all the items. Assets are filtered by the regex, if given, and by
-     * the supported media types. The assets that fail are reported and skipped.</p>
+     * the supported media types. The assets whose resource is already in the project are skipped, so that importing a
+     * catalog again only adds what is new. The assets that fail are reported and skipped.</p>
      */
     private void importAssets(List<Builder> ret, IParameters<String> parameters, String collectionUrl,
             JSONObject collectionData, String collectionId, HMStacManager manager, HMStacCollection hmCollection,
@@ -217,10 +218,16 @@ public class STACImporter implements IResourceImporter {
                 continue;
             }
 
+            String resourceUrn = collectionId + "-" + assetId;
+            if (isInProject(resourceUrn, project)) {
+                monitor.info("STAC resource " + resourceUrn + " is already in project " + project.getName()
+                        + ", skipped");
+                continue;
+            }
+
             Parameters<String> assetParameters = new Parameters<>();
             assetParameters.putAll(parameters);
             assetParameters.put("asset", assetId);
-            String resourceUrn = collectionId + "-" + assetId;
             try {
                 Builder builder = buildResource(assetParameters, project, monitor, resourceUrn);
                 if (builder != null) {
@@ -232,6 +239,18 @@ public class STACImporter implements IResourceImporter {
                 monitor.warn("STAC resource with asset " + resourceUrn + " cannot be imported: " + e.getMessage());
             }
         }
+    }
+
+    /**
+     * @return true if the project already has a resource with the passed id, either with its folder in the project
+     *         resources or known to the local resource catalog.
+     */
+    private static boolean isInProject(String resourceId, IProject project) {
+        if (new File(project.getRoot(), "resources" + File.separator + resourceId).isDirectory()) {
+            return true;
+        }
+        return Resources.INSTANCE.getLocalResourceCatalog()
+                .containsKey(Resources.INSTANCE.createLocalResourceUrn(resourceId, project));
     }
 
     /**
