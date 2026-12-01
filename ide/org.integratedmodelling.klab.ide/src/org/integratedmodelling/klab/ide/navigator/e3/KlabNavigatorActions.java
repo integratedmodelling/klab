@@ -186,6 +186,13 @@ public class KlabNavigatorActions {
 		dialog.open();
 	}
 
+	public static void refreshResources(EResourceFolder folder) {
+		EProject project = folder.getEParent(EProject.class);
+		if (project != null) {
+			Activator.klab().refreshProjectResources(project.getName(), project.getRoot());
+		}
+	}
+
 	public static void createResource(EResourceFolder folder) {
 		WizardDialog dialog = new WizardDialog(Eclipse.INSTANCE.getShell(), new NewResourceWizard(folder));
 		dialog.setPageSize(800, 550);
@@ -230,6 +237,33 @@ public class KlabNavigatorActions {
 			ResourceCRUDRequest request = new ResourceCRUDRequest();
 			request.setOperation(CRUDOperation.DELETE);
 			request.getResourceUrns().add(resource.getResource().getUrn());
+			Activator.post(IMessage.MessageClass.ResourceLifecycle, IMessage.Type.DeleteLocalResource, request);
+		}
+	}
+
+	/**
+	 * Delete several resources with one confirmation and one request to the engine.
+	 */
+	public static void deleteResources(List<EResource> resources) {
+		if (resources.isEmpty()) {
+			return;
+		}
+		StringBuilder names = new StringBuilder();
+		int shown = 0;
+		for (EResource resource : resources) {
+			if (shown++ == 20) {
+				names.append("\n  ... and " + (resources.size() - 20) + " more");
+				break;
+			}
+			names.append("\n  " + resource.getId());
+		}
+		if (MessageDialog.openConfirm(Eclipse.INSTANCE.getShell(), "Confirm deletion", "Delete these "
+				+ resources.size() + " resources? This action cannot be recovered.\n" + names)) {
+			ResourceCRUDRequest request = new ResourceCRUDRequest();
+			request.setOperation(CRUDOperation.DELETE);
+			for (EResource resource : resources) {
+				request.getResourceUrns().add(resource.getResource().getUrn());
+			}
 			Activator.post(IMessage.MessageClass.ResourceLifecycle, IMessage.Type.DeleteLocalResource, request);
 		}
 	}
