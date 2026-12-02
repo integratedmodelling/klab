@@ -35,6 +35,7 @@ import java.util.function.Consumer;
 
 import org.integratedmodelling.klab.Version;
 import org.integratedmodelling.klab.api.API;
+import org.integratedmodelling.klab.api.auth.KlabHttpHeaders;
 import org.integratedmodelling.klab.api.runtime.monitoring.IMonitor;
 import org.integratedmodelling.klab.exceptions.KlabAuthorizationException;
 import org.integratedmodelling.klab.exceptions.KlabIOException;
@@ -99,6 +100,11 @@ public class EngineClient extends RestTemplate {
 	String url;
 	IMonitor monitor;
 	String mediaType = "application/json";
+	/*
+	 * if true, the auth token is also sent in the klab-authorization header, which
+	 * the engine's public API controllers read the session from.
+	 */
+	boolean klabAuthorization = false;
 
 	private static ClientHttpRequestFactory factory;
 
@@ -263,6 +269,21 @@ public class EngineClient extends RestTemplate {
 		ret.authToken = this.authToken;
 		ret.url = url;
 		ret.mediaType = mediaType;
+		ret.klabAuthorization = this.klabAuthorization;
+		return ret;
+	}
+
+	/**
+	 * Like {@link #with(String)} but also sends the token in the klab-authorization
+	 * header, which is where the engine's public API (e.g. the export endpoint)
+	 * reads the session ID from.
+	 *
+	 * @param session the session ID
+	 * @return a new client
+	 */
+	public EngineClient withSession(String session) {
+		EngineClient ret = with(session);
+		ret.klabAuthorization = true;
 		return ret;
 	}
 
@@ -453,6 +474,9 @@ public class EngineClient extends RestTemplate {
 		headers.set("User-Agent", "k.LAB/" + Version.CURRENT);
 		if (authToken != null) {
 			headers.set(HttpHeaders.AUTHORIZATION, authToken);
+			if (klabAuthorization) {
+				headers.set(KlabHttpHeaders.KLAB_AUTHORIZATION, authToken);
+			}
 		}
 		HttpEntity<String> entity = new HttpEntity<>(headers);
 		ResponseEntity<T> response = exchange(url + endpoint, HttpMethod.GET, entity, cls);
