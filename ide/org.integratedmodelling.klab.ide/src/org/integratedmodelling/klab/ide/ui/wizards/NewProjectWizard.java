@@ -55,6 +55,11 @@ public class NewProjectWizard extends Wizard implements INewWizard {
 
 		final String name = page.getProjectName().getText();
 
+		if (!Activator.engineMonitor().isRunning()) {
+			page.setErrorMessage("the k.LAB engine is not running: start it before creating a project");
+			return false;
+		}
+
 		if (validate(name)) {
 			Activator.post((message)->{
 				Eclipse.INSTANCE.importExistingProject(((ProjectModificationNotification)message.getPayload()).getFile());
