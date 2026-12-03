@@ -80,6 +80,7 @@ public enum Renderer {
     private StyleBuilder styleBuilder = new StyleBuilder();
     private ColorBrewer colorBrewer = new ColorBrewer();
     private StyleFactory styleFactory = CommonFactoryFinder.getStyleFactory();
+    private NumberFormat defaultNumberFormat;
 
     Renderer() {
         /*
@@ -96,6 +97,8 @@ public enum Renderer {
         } catch (Exception e) {
             Logging.INSTANCE.error(e);
         }
+        defaultNumberFormat = NumberFormat.getNumberInstance();
+        defaultNumberFormat.setMaximumFractionDigits(4);
     }
 
     /**
@@ -180,7 +183,7 @@ public enum Renderer {
             } else if (stateIsBoolean) {
                 label = value == 0 ? Observations.NOT_PRESENT_LABEL : Observations.PRESENT_LABEL;
             } else {
-                label = NumberFormat.getNumberInstance().format(value);
+                label = defaultNumberFormat.format(value);
             }
             if (summary.getNodataPercentage() == 0 || summary.getNodataPercentage() == 1) {
 
