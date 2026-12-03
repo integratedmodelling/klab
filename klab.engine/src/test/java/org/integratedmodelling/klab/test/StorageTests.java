@@ -3,11 +3,18 @@
  */
 package org.integratedmodelling.klab.test;
 
+import static org.junit.Assert.assertEquals;
+
 import java.util.Random;
 
+import org.integratedmodelling.klab.api.observations.scale.IScale;
+import org.integratedmodelling.klab.api.observations.scale.time.ITime;
 import org.integratedmodelling.klab.common.Geometry;
-import org.integratedmodelling.klab.common.Offset;
+import org.integratedmodelling.klab.components.geospace.extents.Space;
+import org.integratedmodelling.klab.components.time.extents.Time;
+import org.integratedmodelling.klab.components.time.extents.TimeInstant;
 import org.integratedmodelling.klab.data.storage.FileMappedStorage;
+import org.integratedmodelling.klab.scale.Scale;
 import org.integratedmodelling.klab.test.storage.MemoryBackedAdaptiveStorage;
 import org.junit.Test;
 
@@ -20,12 +27,26 @@ import org.junit.Test;
  */
 public class StorageTests {
 
+	private static final int GRID_WIDTH = 10;
+
+	private static Scale temporalGrid() {
+		Time time = Time.create(ITime.Type.GRID, ITime.Resolution.Type.YEAR, 1.0,
+				TimeInstant.create(2020), TimeInstant.create(2030), null);
+		Geometry grid = Geometry.create("S2(10,10){bbox=[0 10 0 10],proj=EPSG:4326}");
+		return Scale.create(time, Space.create(grid.getDimensions().get(0), null));
+	}
+
+	private static IScale locateCell(Scale scale, int timeStep, int x, int y) {
+		// Extent zero represents initialization.
+		return scale.at(scale.getTime().getExtent(timeStep + 1)).at(x * GRID_WIDTH + y);
+	}
+
 	@Test
 	public void readwrite() {
 
 		// 10x10x10
-		Geometry geometry = Geometry.create("T1(10)S2(10,10)");
-		MemoryBackedAdaptiveStorage<Integer> storage = new MemoryBackedAdaptiveStorage<Integer>(geometry,
+		Scale scale = temporalGrid();
+		MemoryBackedAdaptiveStorage<Integer> storage = new MemoryBackedAdaptiveStorage<Integer>(scale,
 				Integer.class);
 
 		System.out.println("WRITING:");
@@ -33,7 +54,7 @@ public class StorageTests {
 			for (int spaceX = 0; spaceX < 10; spaceX++) {
 				System.out.print(spaceX == 0 ? "\nT" + time + ": " : "\n    ");
 				for (int spaceY = 0; spaceY < 10; spaceY++) {
-					Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+					IScale locator = locateCell(scale, time, spaceX, spaceY);
 					int value = time * ((spaceX * 100) + spaceY);
 					// first slice should be all 0s, then predictable values
 					storage.put(value, locator);
@@ -48,7 +69,7 @@ public class StorageTests {
 			for (int spaceX = 0; spaceX < 10; spaceX++) {
 				System.out.print(spaceX == 0 ? "\nT" + time + ": " : "\n    ");
 				for (int spaceY = 0; spaceY < 10; spaceY++) {
-					Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+					IScale locator = locateCell(scale, time, spaceX, spaceY);
 					int value = storage.get(locator);
 					System.out.print(String.format("%04d", value) + " ");
 				}
@@ -60,7 +81,7 @@ public class StorageTests {
 		for (int time = 0; time < 10; time++) {
 			for (int spaceX = 0; spaceX < 10; spaceX++) {
 				for (int spaceY = 0; spaceY < 10; spaceY++) {
-					Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+					IScale locator = locateCell(scale, time, spaceX, spaceY);
 					assert (storage.get(locator).equals((time * ((spaceX * 100) + spaceY))));
 				}
 			}
@@ -72,16 +93,16 @@ public class StorageTests {
 	public void singlevalued() {
 
 		/*
-		 * Write the same value 1000 times and check we return it and have no slices..
+		 * Write the same value 1000 times and check we return it and store only one slice.
 		 */
-		Geometry geometry = Geometry.create("T1(10)S2(10,10)");
-		MemoryBackedAdaptiveStorage<Integer> storage = new MemoryBackedAdaptiveStorage<Integer>(geometry,
+		Scale scale = temporalGrid();
+		MemoryBackedAdaptiveStorage<Integer> storage = new MemoryBackedAdaptiveStorage<Integer>(scale,
 				Integer.class);
 
 		for (int time = 0; time < 10; time++) {
 			for (int spaceX = 0; spaceX < 10; spaceX++) {
 				for (int spaceY = 0; spaceY < 10; spaceY++) {
-					Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+					IScale locator = locateCell(scale, time, spaceX, spaceY);
 					int value = 200;
 					storage.put(value, locator);
 				}
@@ -91,14 +112,14 @@ public class StorageTests {
 		for (int time = 0; time < 10; time++) {
 			for (int spaceX = 0; spaceX < 10; spaceX++) {
 				for (int spaceY = 0; spaceY < 10; spaceY++) {
-					Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+					IScale locator = locateCell(scale, time, spaceX, spaceY);
 					int value = storage.get(locator);
 					assert (value == 200);
 				}
 			}
 		}
 
-		assert (storage.getBackendSliceCount() == 0);
+		assertEquals(1, storage.getBackendSliceCount());
 
 	}
 
@@ -119,8 +140,8 @@ public class StorageTests {
 		}
 
 		// 10x10x10
-		Geometry geometry = Geometry.create("T1(10)S2(10,10)");
-		MemoryBackedAdaptiveStorage<Integer> storage = new MemoryBackedAdaptiveStorage<Integer>(geometry,
+		Scale scale = temporalGrid();
+		MemoryBackedAdaptiveStorage<Integer> storage = new MemoryBackedAdaptiveStorage<Integer>(scale,
 				Integer.class);
 
 		System.out.println("WRITING:");
@@ -128,7 +149,7 @@ public class StorageTests {
 			for (int spaceX = 0; spaceX < 10; spaceX++) {
 				System.out.print(spaceX == 0 ? "\nT" + time + ": " : "\n    ");
 				for (int spaceY = 0; spaceY < 10; spaceY++) {
-					Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+					IScale locator = locateCell(scale, time, spaceX, spaceY);
 					int value = time < 9 ? source[spaceX][spaceY] : source[spaceX][spaceY] - 25;
 					// first slice should be all 0s, then predictable values
 					storage.put(value, locator);
@@ -143,7 +164,7 @@ public class StorageTests {
 			for (int spaceX = 0; spaceX < 10; spaceX++) {
 				System.out.print(spaceX == 0 ? "\nT" + time + ": " : "\n    ");
 				for (int spaceY = 0; spaceY < 10; spaceY++) {
-					Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+					IScale locator = locateCell(scale, time, spaceX, spaceY);
 					int value = storage.get(locator);
 					System.out.print(String.format("%04d", value) + " ");
 				}
@@ -155,7 +176,7 @@ public class StorageTests {
 		for (int time = 0; time < 10; time++) {
 			for (int spaceX = 0; spaceX < 10; spaceX++) {
 				for (int spaceY = 0; spaceY < 10; spaceY++) {
-					Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+					IScale locator = locateCell(scale, time, spaceX, spaceY);
 					int value = time < 9 ? source[spaceX][spaceY] : source[spaceX][spaceY] - 25;
 					assert (storage.get(locator).equals(value));
 				}
@@ -170,15 +191,15 @@ public class StorageTests {
 	public void readwrite_mapped() {
 
 		// 10x10x10
-		Geometry geometry = Geometry.create("T1(10)S2(10,10)");
-		try (FileMappedStorage<Integer> storage = new FileMappedStorage<Integer>(geometry, Integer.class)) {
+		Scale scale = temporalGrid();
+		try (FileMappedStorage<Integer> storage = new FileMappedStorage<Integer>(scale, Integer.class)) {
 
 			System.out.println("WRITING:");
 			for (int time = 0; time < 10; time++) {
 				for (int spaceX = 0; spaceX < 10; spaceX++) {
 					System.out.print(spaceX == 0 ? "\nT" + time + ": " : "\n    ");
 					for (int spaceY = 0; spaceY < 10; spaceY++) {
-						Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+						IScale locator = locateCell(scale, time, spaceX, spaceY);
 						int value = time * ((spaceX * 100) + spaceY);
 						// first slice should be all 0s, then predictable values
 						storage.put(value, locator);
@@ -193,7 +214,7 @@ public class StorageTests {
 				for (int spaceX = 0; spaceX < 10; spaceX++) {
 					System.out.print(spaceX == 0 ? "\nT" + time + ": " : "\n    ");
 					for (int spaceY = 0; spaceY < 10; spaceY++) {
-						Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+						IScale locator = locateCell(scale, time, spaceX, spaceY);
 						int value = storage.get(locator);
 						System.out.print(String.format("%04d", value) + " ");
 					}
@@ -205,7 +226,7 @@ public class StorageTests {
 			for (int time = 0; time < 10; time++) {
 				for (int spaceX = 0; spaceX < 10; spaceX++) {
 					for (int spaceY = 0; spaceY < 10; spaceY++) {
-						Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+						IScale locator = locateCell(scale, time, spaceX, spaceY);
 						assert (storage.get(locator).equals((time * ((spaceX * 100) + spaceY))));
 					}
 				}
@@ -217,15 +238,15 @@ public class StorageTests {
 	public void singlevalued_mapped() {
 
 		/*
-		 * Write the same value 1000 times and check we return it and have no slices..
+		 * Write the same value 1000 times and check we return it and store only one slice.
 		 */
-		Geometry geometry = Geometry.create("T1(10)S2(10,10)");
-		try (FileMappedStorage<Integer> storage = new FileMappedStorage<Integer>(geometry, Integer.class)) {
+		Scale scale = temporalGrid();
+		try (FileMappedStorage<Integer> storage = new FileMappedStorage<Integer>(scale, Integer.class)) {
 
 			for (int time = 0; time < 10; time++) {
 				for (int spaceX = 0; spaceX < 10; spaceX++) {
 					for (int spaceY = 0; spaceY < 10; spaceY++) {
-						Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+						IScale locator = locateCell(scale, time, spaceX, spaceY);
 						int value = 200;
 						storage.put(value, locator);
 					}
@@ -235,7 +256,7 @@ public class StorageTests {
 			for (int time = 0; time < 10; time++) {
 				for (int spaceX = 0; spaceX < 10; spaceX++) {
 					for (int spaceY = 0; spaceY < 10; spaceY++) {
-						Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+						IScale locator = locateCell(scale, time, spaceX, spaceY);
 						int value = storage.get(locator);
 						assert (value == 200);
 					}
@@ -265,16 +286,16 @@ public class StorageTests {
 		}
 
 		// 10x10x10
-		Geometry geometry = Geometry.create("T1(10)S2(10,10)");
+		Scale scale = temporalGrid();
 
-		try (FileMappedStorage<Integer> storage = new FileMappedStorage<Integer>(geometry, Integer.class)) {
+		try (FileMappedStorage<Integer> storage = new FileMappedStorage<Integer>(scale, Integer.class)) {
 
 			System.out.println("WRITING:");
 			for (int time = 0; time < 10; time++) {
 				for (int spaceX = 0; spaceX < 10; spaceX++) {
 					System.out.print(spaceX == 0 ? "\nT" + time + ": " : "\n    ");
 					for (int spaceY = 0; spaceY < 10; spaceY++) {
-						Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+						IScale locator = locateCell(scale, time, spaceX, spaceY);
 						int value = time < 9 ? source[spaceX][spaceY] : source[spaceX][spaceY] - 25;
 						// first slice should be all 0s, then predictable values
 						storage.put(value, locator);
@@ -289,7 +310,7 @@ public class StorageTests {
 				for (int spaceX = 0; spaceX < 10; spaceX++) {
 					System.out.print(spaceX == 0 ? "\nT" + time + ": " : "\n    ");
 					for (int spaceY = 0; spaceY < 10; spaceY++) {
-						Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+						IScale locator = locateCell(scale, time, spaceX, spaceY);
 						int value = storage.get(locator);
 						System.out.print(String.format("%04d", value) + " ");
 					}
@@ -301,7 +322,7 @@ public class StorageTests {
 			for (int time = 0; time < 10; time++) {
 				for (int spaceX = 0; spaceX < 10; spaceX++) {
 					for (int spaceY = 0; spaceY < 10; spaceY++) {
-						Offset locator = Offset.create(time + ",(" + spaceX + "," + spaceY + ")", geometry);
+						IScale locator = locateCell(scale, time, spaceX, spaceY);
 						int value = time < 9 ? source[spaceX][spaceY] : source[spaceX][spaceY] - 25;
 						assert (storage.get(locator).equals(value));
 					}
