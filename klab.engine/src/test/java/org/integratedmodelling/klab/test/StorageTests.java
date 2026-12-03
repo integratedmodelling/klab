@@ -54,6 +54,31 @@ public class StorageTests {
 	}
 
 	@Test
+	public void sumRefreshesWhenAnEarlierWriteReusesABackendSlot() throws IOException {
+		Time time = Time.create(ITime.Type.GRID, ITime.Resolution.Type.YEAR, 1.0,
+				TimeInstant.create(2020), TimeInstant.create(2024), null);
+		Geometry grid = Geometry.create("S2(3,1){bbox=[0 3 0 1],proj=EPSG:4326}");
+		Scale scale = Scale.create(time, Space.create(grid.getDimensions().get(0), null));
+		IScale firstStep = scale.at(time.getExtent(1));
+		IScale secondStep = scale.at(time.getExtent(2));
+		IScale thirdStep = scale.at(time.getExtent(3));
+
+		try (FileMappedStorage<Double> storage = new FileMappedStorage<>(scale, Double.class)) {
+			storage.put(1.0, firstStep.at(0));
+			storage.put(10.0, thirdStep.at(1));
+			assertEquals(11.0, storage.sumAt(thirdStep), 0.0);
+
+			storage.put(5.0, secondStep.at(0));
+			double expected = storage.get(thirdStep.at(0)) + storage.get(thirdStep.at(1));
+			assertEquals(expected, storage.sumAt(thirdStep), 0.0);
+
+			storage.put(7.0, secondStep.at(0));
+			expected = storage.get(thirdStep.at(0)) + storage.get(thirdStep.at(1));
+			assertEquals(expected, storage.sumAt(thirdStep), 0.0);
+		}
+	}
+
+	@Test
 	public void readwrite() {
 
 		// 10x10x10

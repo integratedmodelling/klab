@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +60,7 @@ public abstract class AbstractAdaptiveStorage<T> implements IDataStorage<T> {
 
     private NavigableMap<Long, Slice> slicesByEnd = new TreeMap<>();
     private NavigableMap<Long, Slice> slicesByStart = new TreeMap<>();
+    private final Map<Long, Double> sumsByBackendSlice = new HashMap<>();
     private long highTimeOffset = -1;
     private long maxTimeOffset;
     private long sliceSize;
@@ -99,7 +101,6 @@ public abstract class AbstractAdaptiveStorage<T> implements IDataStorage<T> {
         long timeend;
         int index;
         SummaryStatistics statistics = new SummaryStatistics();
-        private Double cachedSum;
         long nodata = 0;
 
         @Override
@@ -148,7 +149,7 @@ public abstract class AbstractAdaptiveStorage<T> implements IDataStorage<T> {
                     }
                 }
 
-                cachedSum = null;
+                sumsByBackendSlice.remove(this.sliceOffsetInBackend);
                 setValueIntoBackend(value, sliceOffset, this.sliceOffsetInBackend);
             }
         }
@@ -171,6 +172,8 @@ public abstract class AbstractAdaptiveStorage<T> implements IDataStorage<T> {
             if (closest != null) {
                 if (closest.sliceOffsetInBackend >= 0) {
                     this.sliceOffsetInBackend = closest.sliceOffsetInBackend + 1;
+                    // Duplication can reuse and remap existing backend slots.
+                    sumsByBackendSlice.clear();
                     duplicateBackendSlice(closest.sliceOffsetInBackend, this.sliceOffsetInBackend);
                 }
             }
@@ -642,17 +645,20 @@ public abstract class AbstractAdaptiveStorage<T> implements IDataStorage<T> {
             return Double.NaN;
         }
 
-        if (slice.cachedSum == null) {
-            double sum = 0;
-            for (long offset = 0; offset < sliceSize; offset++) {
-                Object value = slice.getAt(offset);
-                if (value instanceof Number && Observations.INSTANCE.isData(value)) {
-                    sum += ((Number) value).doubleValue();
-                }
-            }
-            slice.cachedSum = sum;
+        Double cachedSum = sumsByBackendSlice.get(slice.sliceOffsetInBackend);
+        if (cachedSum != null) {
+            return cachedSum;
         }
-        return slice.cachedSum;
+
+        double sum = 0;
+        for (long offset = 0; offset < sliceSize; offset++) {
+            Object value = slice.getAt(offset);
+            if (value instanceof Number && Observations.INSTANCE.isData(value)) {
+                sum += ((Number) value).doubleValue();
+            }
+        }
+        sumsByBackendSlice.put(slice.sliceOffsetInBackend, sum);
+        return sum;
     }
 
     public Slice getSlice(ILocator locator) {
