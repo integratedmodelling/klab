@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +60,7 @@ public abstract class AbstractAdaptiveStorage<T> implements IDataStorage<T> {
 
     private NavigableMap<Long, Slice> slicesByEnd = new TreeMap<>();
     private NavigableMap<Long, Slice> slicesByStart = new TreeMap<>();
+    private final Map<Long, Double> sumsByBackendSlice = new HashMap<>();
     private long highTimeOffset = -1;
     private long maxTimeOffset;
     private long sliceSize;
@@ -71,7 +73,7 @@ public abstract class AbstractAdaptiveStorage<T> implements IDataStorage<T> {
 
     // if one value only, just store it here and forget about everything.
     private boolean isScalar = false;
-    private Object scalarValue = null;
+    private volatile Object scalarValue = null;
 
     // these get set/unset before writing by the inspectors and debuggers. Must be honored at
     // each put() if there.
@@ -135,18 +137,21 @@ public abstract class AbstractAdaptiveStorage<T> implements IDataStorage<T> {
         // happen.
         public void setAt(long sliceOffset, T value) {
 
-            if (isEmpty()) {
-                newSlice();
-            }
-            if (value instanceof Number) {
-                if (Double.isNaN(((Number) value).doubleValue())) {
-                    nodata++;
-                } else {
-                    statistics.addValue(((Number) value).doubleValue());
+            synchronized (AbstractAdaptiveStorage.this) {
+                if (isEmpty()) {
+                    newSlice();
                 }
-            }
+                if (value instanceof Number) {
+                    if (Double.isNaN(((Number) value).doubleValue())) {
+                        nodata++;
+                    } else {
+                        statistics.addValue(((Number) value).doubleValue());
+                    }
+                }
 
-            setValueIntoBackend(value, sliceOffset, this.sliceOffsetInBackend);
+                sumsByBackendSlice.remove(this.sliceOffsetInBackend);
+                setValueIntoBackend(value, sliceOffset, this.sliceOffsetInBackend);
+            }
         }
 
         public boolean isEmpty() {
@@ -167,6 +172,8 @@ public abstract class AbstractAdaptiveStorage<T> implements IDataStorage<T> {
             if (closest != null) {
                 if (closest.sliceOffsetInBackend >= 0) {
                     this.sliceOffsetInBackend = closest.sliceOffsetInBackend + 1;
+                    // Duplication can reuse and remap existing backend slots.
+                    sumsByBackendSlice.clear();
                     duplicateBackendSlice(closest.sliceOffsetInBackend, this.sliceOffsetInBackend);
                 }
             }
@@ -621,6 +628,37 @@ public abstract class AbstractAdaptiveStorage<T> implements IDataStorage<T> {
             ret.add(locator);
         }
         return ret;
+    }
+
+    /**
+     * Sum the numeric cells in the time slice selected by the locator.
+     * Missing cells are skipped, and a missing slice returns NaN.
+     */
+    public synchronized double sumAt(ILocator locator) {
+        if (isScalar) {
+            Object value = scalarValue;
+            return value instanceof Number ? ((Number) value).doubleValue() : Double.NaN;
+        }
+
+        Slice slice = getSlice(locator);
+        if (slice == null || slice.isEmpty()) {
+            return Double.NaN;
+        }
+
+        Double cachedSum = sumsByBackendSlice.get(slice.sliceOffsetInBackend);
+        if (cachedSum != null) {
+            return cachedSum;
+        }
+
+        double sum = 0;
+        for (long offset = 0; offset < sliceSize; offset++) {
+            Object value = slice.getAt(offset);
+            if (value instanceof Number && Observations.INSTANCE.isData(value)) {
+                sum += ((Number) value).doubleValue();
+            }
+        }
+        sumsByBackendSlice.put(slice.sliceOffsetInBackend, sum);
+        return sum;
     }
 
     public Slice getSlice(ILocator locator) {
