@@ -88,6 +88,9 @@ public class KlabNavigatorActionProvider extends CommonActionProvider {
                 EResourceFolder.class, (folder) -> KlabNavigatorActions.createResource(folder));
         action("Bulk import resources...", "Bulk import from a directory or a web service URL", "Database.png",
                 EResourceFolder.class, (folder) -> KlabNavigatorActions.importResources(folder));
+        action("Refresh resources", "Reload the resources of this project, in the modeller and in the engine",
+                "Database.png", EResourceFolder.class, (folder) -> KlabNavigatorActions.refreshResources(folder))
+                        .activate();
         action("Copy URN", "Copy the resource's URN to the clipboard", "copy.gif", EResource.class,
                 (resource) -> Eclipse.INSTANCE.copyToClipboard(resource.getResource().getUrn())).activate();
         action("Copy URN", "Copy the model's URN to the clipboard", "copy.gif", EModel.class,
@@ -235,6 +238,17 @@ public class KlabNavigatorActionProvider extends CommonActionProvider {
             }
         }
 
+        Action deleteResources = getDeleteResourcesAction(selection);
+        if (deleteResources != null) {
+            if (menu.getItems().length == 0) {
+                menu.add(deleteResources);
+            } else {
+                String topOfMenu = menu.getItems()[0].getId();
+                menu.insertBefore(topOfMenu, deleteResources);
+                menu.insertBefore(topOfMenu, new Separator());
+            }
+        }
+
         if (actions.size() > 0) {
             String topOfMenu = menu.getItems()[0].getId();
             for (int i = actions.size() - 1; i >= 0; i--) {
@@ -243,6 +257,38 @@ public class KlabNavigatorActionProvider extends CommonActionProvider {
             menu.insertBefore(topOfMenu, new Separator());
 
         }
+    }
+
+    /**
+     * @return an action to delete all the selected resources at once, if more than one item is selected and they are
+     *         all resources, else null.
+     */
+    private Action getDeleteResourcesAction(ISelection selection) {
+        if (!(selection instanceof IStructuredSelection) || ((IStructuredSelection) selection).size() < 2) {
+            return null;
+        }
+        List<EResource> resources = new ArrayList<>();
+        for (Object o : ((IStructuredSelection) selection).toList()) {
+            if (!(o instanceof EResource)) {
+                return null;
+            }
+            resources.add((EResource) o);
+        }
+        Action ret = new Action() {
+            @Override
+            public void run() {
+                try {
+                    KlabNavigatorActions.deleteResources(resources);
+                } catch (Throwable e) {
+                    Eclipse.INSTANCE.handleException(e);
+                }
+            }
+        };
+        ret.setText("Delete " + resources.size() + " resources");
+        ret.setToolTipText("Delete all the selected resources");
+        ret.setImageDescriptor(ResourceManager.getPluginImageDescriptor(Activator.PLUGIN_ID, "icons/resource.gif"));
+        ret.setEnabled(Activator.engineMonitor().isRunning());
+        return ret;
     }
 
     @Override

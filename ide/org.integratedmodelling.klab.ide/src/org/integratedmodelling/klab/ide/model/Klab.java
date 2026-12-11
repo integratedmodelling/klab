@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -18,6 +19,10 @@ import java.util.logging.Level;
 
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
 import org.integratedmodelling.contrib.jgrapht.Graph;
 import org.integratedmodelling.contrib.jgrapht.graph.DefaultDirectedGraph;
 import org.integratedmodelling.contrib.jgrapht.graph.DefaultEdge;
@@ -49,6 +54,7 @@ import org.integratedmodelling.klab.rest.LocalResourceReference;
 import org.integratedmodelling.klab.rest.NamespaceCompilationResult;
 import org.integratedmodelling.klab.rest.NetworkReference;
 import org.integratedmodelling.klab.rest.NodeReference;
+import org.integratedmodelling.klab.rest.ProjectModificationRequest;
 import org.integratedmodelling.klab.rest.ProjectReference;
 import org.integratedmodelling.klab.rest.ResourceAdapterReference;
 import org.integratedmodelling.klab.rest.ResourceReference;
@@ -79,6 +85,33 @@ public class Klab {
     private Map<String, Map<String, EResourceReference>> resourceCatalog = Collections
             .synchronizedMap(new HashMap<>());
     private Map<String, AuthorityIdentity> identityCache = Collections.synchronizedMap(new HashMap<>());
+
+    /*
+     * Projects whose resource folder must be refreshed after resource imports. Bulk imports send one
+     * message per resource, so the refresh is done once, shortly after the last one arrives.
+     */
+	private final Set<String> projectsToRefresh = Collections.synchronizedSet(new HashSet<>());
+	private final Job resourceRefreshJob = new Job("Refreshing imported resources") {
+		@Override
+		protected IStatus run(IProgressMonitor monitor) {
+			List<String> projects;
+			synchronized (projectsToRefresh) {
+				projects = new ArrayList<>(projectsToRefresh);
+				projectsToRefresh.clear();
+			}
+			for (String project : projects) {
+				try {
+					Eclipse.INSTANCE.getProject(project).getFolder(IKimProject.RESOURCE_FOLDER)
+							.refreshLocal(IFolder.DEPTH_INFINITE, monitor);
+				} catch (Exception e) {
+					// ignore
+				}
+			}
+			KlabNavigator.refresh();
+			Eclipse.INSTANCE.refreshOpenEditors();
+			return Status.OK_STATUS;
+		}
+	};
     private List<ResourceAdapterReference> resourceAdapters = new ArrayList<>();
     private Map<String, NamespaceCompilationResult> namespaceStatus = new HashMap<>();
     private AtomicReference<NetworkReference> network = new AtomicReference<>();
@@ -121,6 +154,32 @@ public class Klab {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Reload the resources of a project both in modeller and in the engine (if running).
+     * 
+     * 
+     */
+    public void refreshProjectResources(String projectName, File projectRoot) {
+
+        resourceCatalog.remove(projectName);
+        projectsSynchronized.remove(projectName);
+        synchronizeProjectResources(projectName, projectRoot);
+        projectsToRefresh.add(projectName);
+        resourceRefreshJob.schedule();
+
+        if (Activator.engineMonitor().isRunning()) {
+            Activator.post((message) -> {
+                ProjectReference project = message.getPayload(ProjectReference.class);
+                if (project != null) {
+                    synchronizeProjectResources(Collections.singletonList(project));
+                    projectsToRefresh.add(projectName);
+                    resourceRefreshJob.schedule();
+                }
+            }, IMessage.MessageClass.ProjectLifecycle, IMessage.Type.RefreshProjectResources,
+                    new ProjectModificationRequest(projectName, null));
         }
     }
 
@@ -210,20 +269,18 @@ public class Klab {
         }
         EResourceReference eref = new EResourceReference(resource, true);
         list.put(resource.getUrn(), eref);
-        try {
-            Eclipse.INSTANCE.getProject(resource.getProjectName()).getFolder(IKimProject.RESOURCE_FOLDER)
-                    .refreshLocal(IFolder.DEPTH_INFINITE, null);
-        } catch (CoreException e) {
-            // just continue; this execs in a pretty controlled sandbox so it shouldn't
-            // happen
+
+        // refresh once for a whole bulk import
+        projectsToRefresh.add(resource.getProjectName());
+        resourceRefreshJob.schedule(500);
+
+        // send update to log
+        if (Activator.session() != null) {
+            Activator.session().recordNotification(
+                    "Resource " + resource.getUrn() + " imported: it can be referenced within the "
+                            + resource.getProjectName() + " project as " + resource.getLocalName(),
+                    Activator.session().getIdentity(), IMessage.Type.Info, UUID.randomUUID().toString());
         }
-        KlabNavigator.refresh();
-        Eclipse.INSTANCE.refreshOpenEditors();
-        Eclipse.INSTANCE.notification("New resource imported",
-                "Resource <b>" + resource.getUrn()
-                        + "</b> is available and online.\nIt can be referenced within the <b>"
-                        + resource.getProjectName() + "</b> project as <b>" + resource.getLocalName()
-                        + "</b>.");
         if (Activator.session() != null) {
             Activator.session().send(IMessage.MessageClass.UserInterface, IMessage.Type.ResourceImported, resource);
         }
@@ -261,18 +318,17 @@ public class Klab {
         if (list != null) {
             list.remove(resource.getUrn());
         }
-        try {
-            Eclipse.INSTANCE.getProject(resource.getProjectName()).getFolder(IKimProject.RESOURCE_FOLDER)
-                    .refreshLocal(IFolder.DEPTH_INFINITE, null);
-        } catch (CoreException e) {
-            // just continue; this execs in a pretty controlled sandbox so it shouldn't
-            // happen
+
+        // refresh once for a whole multiple deletion
+        projectsToRefresh.add(resource.getProjectName());
+        resourceRefreshJob.schedule(500);
+
+        // send update to log
+        if (Activator.session() != null) {
+            Activator.session().recordNotification(
+                    "Resource " + resource.getUrn() + " deleted from project " + resource.getProjectName(),
+                    Activator.session().getIdentity(), IMessage.Type.Info, UUID.randomUUID().toString());
         }
-        Eclipse.INSTANCE.refreshOpenEditors();
-        KlabNavigator.refresh();
-        Eclipse.INSTANCE.notification("Resource deleted",
-                "Resource <b>" + resource.getUrn() + "</b> deleted from project <b>"
-                        + resource.getProjectName() + "</b>.");
         if (Activator.session() != null) {
             Activator.session().send(IMessage.MessageClass.UserInterface, IMessage.Type.ResourceDeleted, resource);
         }

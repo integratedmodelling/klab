@@ -1720,10 +1720,24 @@ public enum Resources implements IResourceService {
 	}
 
 	public ResourceReference synchronize(File rdir) {
+		return synchronize(rdir, false);
+	}
+
+	/**
+	 * Load the local resource defined in the passed resource directory into the
+	 * local catalog.
+	 *
+	 * @param rdir   the resource directory, containing resource.json
+	 * @param reload if true, the definition is read again from resource.json even
+	 *               if the resource is already known, so that changes on disk are
+	 *               seen. If false, known resources are left alone.
+	 * @return the resource read, or null if the directory has no resource.json
+	 */
+	public ResourceReference synchronize(File rdir, boolean reload) {
 		File rdef = new File(rdir + File.separator + "resource.json");
 		if (rdef.exists()) {
 			ResourceReference rref = JsonUtils.load(rdef, ResourceReference.class);
-			if (!getLocalResourceCatalog().containsKey(rref.getUrn())) {
+			if (reload || !getLocalResourceCatalog().containsKey(rref.getUrn())) {
 				Resource resource = new Resource(rref);
 				getLocalResourceCatalog().put(rref.getUrn(), resource);
 				for (String codelistId : resource.getCodelists()) {

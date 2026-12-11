@@ -15,11 +15,13 @@ import org.integratedmodelling.kim.api.IKimProject;
 import org.integratedmodelling.kim.templates.KimTemplates;
 import org.integratedmodelling.klab.Actors;
 import org.integratedmodelling.klab.Klab;
+import org.integratedmodelling.klab.Logging;
 import org.integratedmodelling.klab.Namespaces;
 import org.integratedmodelling.klab.Resources;
 import org.integratedmodelling.klab.Version;
 import org.integratedmodelling.klab.api.actors.IBehavior;
 import org.integratedmodelling.klab.api.data.IResource;
+import org.integratedmodelling.klab.api.data.IResourceCatalog;
 import org.integratedmodelling.klab.api.knowledge.IProject;
 import org.integratedmodelling.klab.api.knowledge.IWorkspace;
 import org.integratedmodelling.klab.api.model.INamespace;
@@ -59,6 +61,45 @@ public class Project implements IProject {
                 }
             }
         }
+    }
+
+    /**
+     * Reload the resources from its resource folder.
+     * 
+     * Used to recover from a catalog that went out of sync by adding or removing resources where necessary.
+     */
+    public synchronized void resynchronizeResources() {
+        Set<String> found = new HashSet<>();
+        File resourceDir = new File(getRoot() + File.separator + "resources");
+        if (resourceDir.isDirectory()) {
+            for (File rdir : resourceDir.listFiles()) {
+                if (rdir.isDirectory()) {
+                    try {
+                        ResourceReference rref = Resources.INSTANCE.synchronize(rdir, true);
+                        if (rref != null) {
+                            found.add(rref.getUrn());
+                        }
+                    } catch (Throwable e) {
+                        Logging.INSTANCE.warn("resource in " + rdir + " could not be read: " + e.getMessage());
+                    }
+                }
+            }
+        }
+
+        IResourceCatalog catalog = Resources.INSTANCE.getLocalResourceCatalog();
+        for (String urn : new ArrayList<>(catalog.keySet())) {
+            if (found.contains(urn)) {
+                continue;
+            }
+            IResource resource = catalog.get(urn);
+            if (resource != null && getName().equals(resource.getLocalProjectName())) {
+                // remove just the definition
+                catalog.removeDefinition(urn);
+            }
+        }
+
+        localResourceUrns.clear();
+        localResourceUrns.addAll(found);
     }
 
     @Override

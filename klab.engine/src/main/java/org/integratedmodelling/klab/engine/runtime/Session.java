@@ -1769,6 +1769,20 @@ public class Session extends GroovyObjectSupport
         case DeleteProject:
             Resources.INSTANCE.deleteProject(request.getProjectId());
             break;
+        case RefreshProjectResources:
+            // reload the resources from disk, then reply with the project descriptor including the online status
+            // of each resource, which can take a while as it may check remote services
+            final Project refreshed = project;
+            new Thread(){
+                @Override
+                public void run() {
+                    refreshed.resynchronizeResources();
+                    monitor.send(Message.create(token, IMessage.MessageClass.ProjectLifecycle,
+                            IMessage.Type.RefreshProjectResources, Resources.INSTANCE.createProjectDescriptor(refreshed))
+                            .inResponseTo(message));
+                }
+            }.start();
+            break;
         case DeleteResource:
             break;
         default:
