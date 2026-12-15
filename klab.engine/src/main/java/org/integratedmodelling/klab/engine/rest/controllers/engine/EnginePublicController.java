@@ -44,6 +44,7 @@ import org.integratedmodelling.klab.engine.runtime.APIObservationTask;
 import org.integratedmodelling.klab.engine.runtime.Session;
 import org.integratedmodelling.klab.engine.runtime.Session.Estimate;
 import org.integratedmodelling.klab.engine.runtime.api.IRuntimeScope;
+import org.integratedmodelling.klab.engine.runtime.archive.ResultsArchiveBuilder;
 import org.integratedmodelling.klab.exceptions.KlabException;
 import org.integratedmodelling.klab.exceptions.KlabIOException;
 import org.integratedmodelling.klab.exceptions.KlabIllegalStateException;
@@ -174,7 +175,7 @@ public class EnginePublicController implements API.PUBLIC {
 
     @RequestMapping(value = EXPORT_DATA, method = RequestMethod.GET, produces = {MediaType.APPLICATION_JSON_VALUE,
             MediaType.TEXT_PLAIN_VALUE, MediaType.APPLICATION_PDF_VALUE, MediaType.IMAGE_PNG_VALUE, "text/csv", "image/tiff",
-            "application/vnd.ms-excel", "application/octet-stream",
+            "application/vnd.ms-excel", "application/octet-stream", "application/zip",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"})
     public void exportData(@PathVariable String export, @RequestHeader(name = KlabHttpHeaders.KLAB_AUTHORIZATION) String session,
             @PathVariable String observation, @RequestHeader(name = "Accept") String format,
@@ -308,6 +309,16 @@ public class EnginePublicController implements API.PUBLIC {
             }
             break;
         case VIEW:
+            break;
+        case ARCHIVE:
+            File archive = new ResultsArchiveBuilder(obs).build();
+            try (InputStream in = new FileInputStream(archive)) {
+                response.setContentType("application/zip");
+                IOUtils.copy(in, response.getOutputStream());
+            } finally {
+                FileUtils.deleteQuietly(archive);
+            }
+            done = true;
             break;
         default:
             break;

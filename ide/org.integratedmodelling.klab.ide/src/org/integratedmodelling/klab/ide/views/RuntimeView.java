@@ -66,6 +66,7 @@ import org.integratedmodelling.klab.ide.navigator.model.beans.DisplayPriority;
 // import org.integratedmodelling.klab.ide.navigator.model.beans.ENotification;
 import org.integratedmodelling.klab.ide.navigator.model.beans.ERuntimeObject;
 import org.integratedmodelling.klab.ide.utils.Eclipse;
+import org.integratedmodelling.klab.ide.utils.ResultsArchiveExporter;
 import org.integratedmodelling.klab.rest.Capabilities;
 import org.integratedmodelling.klab.rest.ContextualizationNotification;
 import org.integratedmodelling.klab.rest.IdentityReference;
@@ -714,6 +715,14 @@ public class RuntimeView extends ViewPart {
 
                         @Override
                         public void widgetDefaultSelected(SelectionEvent e) {
+                        }
+                    });
+                    MenuItem archiveItem = new MenuItem(menu, SWT.NONE);
+                    archiveItem.setText("Export results archive...");
+                    archiveItem.addSelectionListener(new SelectionAdapter(){
+                        @Override
+                        public void widgetSelected(SelectionEvent e) {
+                            ResultsArchiveExporter.export(currentContext);
                         }
                     });
                 }
