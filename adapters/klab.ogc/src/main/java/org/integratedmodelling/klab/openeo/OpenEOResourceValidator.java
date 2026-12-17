@@ -217,7 +217,7 @@ public class OpenEOResourceValidator implements IResourceValidator {
 			return Parameters.create("time.extent", parameter.getName());
 		} else if ("year".equals(parameter.getName())) {
 			return Parameters.create("time.year", parameter.getName());
-		} else if ("projection".equals(parameter.getName())) {
+		} else if ("projection".equals(parameter.getName()) || "output_epsg".equals(parameter.getName())) {
 			return Parameters.create("space.projection", parameter.getName());
 		}
 

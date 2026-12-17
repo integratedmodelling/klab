@@ -212,7 +212,7 @@ public class OpenEOEncoder implements IResourceEncoder, FlowchartProvider {
 				}
 			}
 
-			if (synchronous) {
+			if (!synchronous) {
 
 				RasterEncoder encoder = new RasterEncoder();
 				try {
