@@ -20,6 +20,7 @@ import org.integratedmodelling.klab.api.knowledge.IMetadata;
 import org.integratedmodelling.klab.api.provenance.IActivity.Description;
 import org.integratedmodelling.klab.api.provenance.IArtifact.Type;
 import org.integratedmodelling.klab.api.runtime.monitoring.IMonitor;
+import org.integratedmodelling.klab.common.Geometry;
 import org.integratedmodelling.klab.data.resources.Resource;
 import org.integratedmodelling.klab.data.resources.ResourceBuilder;
 import org.integratedmodelling.klab.exceptions.KlabIllegalArgumentException;
@@ -128,7 +129,16 @@ public class STACValidator implements IResourceValidator {
 	        	}
 	        	return builder;
 	        }
-        
+
+        // Rasters from a time series (e.g. monthly items): a grid time dimension makes the engine read the
+        // resource again at each time step, and the encoder picks the item of the step. No start/end: the
+        // temporal coverage stays open, so a context outside the items' period still resolves (the encoder
+        // falls back to the closest item).
+        if (STACCollectionParser.isTimeSeries(collectionUrl, collectionData)) {
+            monitor.info("STAC collection " + collectionId + " is a time series: the resource will be read at each time step");
+            builder.withGeometry(((Geometry) geometry).withTimeType("grid"));
+        }
+
 
         String assetId = assetNode.keys().next();
         JSONObject asset = assetNode.getJSONObject(assetId);

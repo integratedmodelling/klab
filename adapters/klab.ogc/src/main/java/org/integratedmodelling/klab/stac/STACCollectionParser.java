@@ -134,18 +134,108 @@ public class STACCollectionParser {
         return null;
     }
 
+    /**
+     * The search endpoint of the catalog of a collection, or of the collection itself. Empty for static catalogs.
+     */
+    private static Optional<String> findSearchEndpoint(String collectionUrl, JSONObject collection) {
+        String catalogUrl = STACUtils.getCatalogUrl(collectionUrl, collection.getString("id"), collection);
+        JSONObject catalogData = STACUtils.requestMetadata(catalogUrl, "catalog");
+        return STACUtils.containsLinkTo(catalogData, "search")
+                ? STACUtils.getLinkTo(catalogData, "search")
+                : STACUtils.getLinkTo(collection, "search");
+    }
+
+    /**
+     * Most items read from a static catalog to decide if a collection is a time series.
+     */
+    private static final int MAX_ITEMS_FOR_TIME_CHECK = 50;
+
+    /**
+     * Tells whether the items of a collection form a time series, that is whether at least two items have a
+     * different time (<code>datetime</code>, or <code>start_datetime</code>/<code>end_datetime</code>).
+     *
+     * <p>The engine contextualizes a resource again at each time step only if its geometry has a grid time
+     * dimension (see <code>Model.changesIn()</code>): without it a collection of e.g. monthly items gives a
+     * single state in a temporal context, read from one item. The encoder already picks the item of each step.</p>
+     *
+     * <p>Static catalogs: up to {@value #MAX_ITEMS_FOR_TIME_CHECK} items linked from the collection are read,
+     * stopping at the second distinct time (child catalogs are not followed). Searchable catalogs: the first page
+     * of a search on the collection.</p>
+     *
+     * @param collectionUrl URL of the STAC collection
+     * @param collection collection metadata as JSON
+     * @return true if at least two items with a different time were found
+     */
+    public static boolean isTimeSeries(String collectionUrl, JSONObject collection) {
+        Set<String> times = new HashSet<>();
+        Optional<String> searchEndpoint = findSearchEndpoint(collectionUrl, collection);
+
+        if (searchEndpoint.isEmpty()) {
+            JSONArray links = collection.optJSONArray("links");
+            if (links == null) {
+                return false;
+            }
+            int read = 0;
+            for (int i = 0; i < links.length() && read < MAX_ITEMS_FOR_TIME_CHECK; i++) {
+                JSONObject link = links.optJSONObject(i);
+                if (link == null || !"item".equalsIgnoreCase(link.optString("rel")) || !link.has("href")) {
+                    continue;
+                }
+                read++;
+                String itemUrl = STACUtils.resolveHref(collectionUrl, link.getString("href"));
+                String time = readItemTime(STACUtils.requestMetadata(itemUrl, "feature"));
+                if (time != null && times.add(time) && times.size() > 1) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        JSONObject searchPayload = new JSONObject().put("limit", 100)
+                .put("bbox", new JSONArray().put(-180.0).put(-90.0).put(180.0).put(90.0))
+                .put("collections", new JSONArray().put(collection.getString("id")));
+        HttpResponse<JsonNode> response = STACAccess.postJson(searchEndpoint.get(), searchPayload);
+        if (!response.isSuccess()) {
+            return false;
+        }
+        JSONArray features = response.getBody().getObject().optJSONArray("features");
+        if (features == null) {
+            return false;
+        }
+        for (int i = 0; i < features.length(); i++) {
+            JSONObject feature = features.optJSONObject(i);
+            String time = feature == null ? null : readItemTime(feature);
+            if (time != null && times.add(time) && times.size() > 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The time of an item as a string key: <code>start_datetime/end_datetime</code> if both are set, otherwise
+     * <code>datetime</code>. Null if the item has no time.
+     */
+    private static String readItemTime(JSONObject item) {
+        JSONObject properties = item.optJSONObject("properties");
+        if (properties == null) {
+            return null;
+        }
+        String start = properties.optString("start_datetime", null);
+        String end = properties.optString("end_datetime", null);
+        if (start != null && end != null) {
+            return start + "/" + end;
+        }
+        return properties.optString("datetime", null);
+    }
+
     private static JSONObject readAssetInformationFromCollection(String collectionUrl, JSONObject collection, String assetId,
             Predicate<JSONObject> predicate) throws KlabResourceAccessException {
         if ((assetId == null) == (predicate == null)) {
             throw new KlabResourceAccessException("Exactly one of assetId or predicate must be provided");
         }
         String collectionId = collection.getString("id");
-        String catalogUrl = STACUtils.getCatalogUrl(collectionUrl, collectionId, collection);
-        JSONObject catalogData = STACUtils.requestMetadata(catalogUrl, "catalog");
-
-        Optional<String> searchEndpoint = STACUtils.containsLinkTo(catalogData, "search")
-                ? STACUtils.getLinkTo(catalogData, "search")
-                : STACUtils.getLinkTo(collection, "search");
+        Optional<String> searchEndpoint = findSearchEndpoint(collectionUrl, collection);
 
         // Static catalogs should have their assets on the Collection
         if (searchEndpoint.isEmpty()) {
