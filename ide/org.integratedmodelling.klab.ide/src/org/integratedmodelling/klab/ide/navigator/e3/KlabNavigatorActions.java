@@ -5,6 +5,13 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.wizard.WizardDialog;
 import org.eclipse.swt.widgets.Display;
@@ -191,6 +198,42 @@ public class KlabNavigatorActions {
 		if (project != null) {
 			Activator.klab().refreshProjectResources(project.getName(), project.getRoot());
 		}
+	}
+
+	/**
+	 * Reload a project from scratch, so that files written outside the modeller are picked up: the
+	 * Eclipse project is refreshed from disk, then the modeller and the engine read all its k.IM
+	 * files, properties and resources again.
+	 */
+	public static void reloadProject(EProject project) {
+		if (project.isWorldview()) {
+			// namespaces using worldview concepts need no import, so they would keep the released ones
+			MessageDialog.openInformation(Eclipse.INSTANCE.getShell(), "Reload project",
+					"Worldview projects cannot be reloaded: restart the engine and the modeller instead.");
+			return;
+		}
+		String name = project.getName();
+		File root = project.getRoot();
+		Job job = new Job("Reloading project " + name) {
+			@Override
+			protected IStatus run(IProgressMonitor monitor) {
+				try {
+					IProject eclipseProject = ResourcesPlugin.getWorkspace().getRoot().getProject(name);
+					if (eclipseProject.exists() && eclipseProject.isOpen()) {
+						eclipseProject.refreshLocal(IResource.DEPTH_INFINITE, monitor);
+						// let the builder handle the changes first, so it doesn't race with the reload
+						Job.getJobManager().join(ResourcesPlugin.FAMILY_AUTO_BUILD, monitor);
+					}
+					Activator.klab().reloadProject(name, root);
+				} catch (Throwable e) {
+					logger.error("error reloading project " + name, e);
+					return new Status(IStatus.ERROR, Activator.PLUGIN_ID, "Error reloading project " + name, e);
+				}
+				return Status.OK_STATUS;
+			}
+		};
+		job.setUser(true);
+		job.schedule();
 	}
 
 	public static void createResource(EResourceFolder folder) {

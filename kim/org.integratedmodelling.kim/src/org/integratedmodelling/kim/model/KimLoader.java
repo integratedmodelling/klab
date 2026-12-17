@@ -2,10 +2,12 @@ package org.integratedmodelling.kim.model;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -248,6 +250,90 @@ public class KimLoader implements IKimLoader {
 			load(projects);
 		}
 		return projects;
+	}
+
+	@Override
+	public synchronized Collection<IKimNamespace> reloadProject(File root) {
+
+		IKimProject project = Kim.INSTANCE.getProjectIn(root);
+		if (project == null) {
+			// not known yet: a plain load reads it from scratch
+			List<IKimNamespace> ret = new ArrayList<>();
+			for (IKimProject loaded : loadProjectFiles(Collections.singletonList(root))) {
+				ret.addAll(loaded.getNamespaces());
+			}
+			return ret;
+		}
+
+		if (project instanceof KimProject) {
+			((KimProject) project).reloadProperties();
+		}
+
+		// the files the project had before, and the namespaces of other projects that import them
+		List<File> oldFiles = new ArrayList<>();
+		for (Map<File, NsInfo> map : Arrays.asList(dependentResources, nonDependentResources)) {
+			for (File file : map.keySet()) {
+				if (isInFolder(file, root)) {
+					oldFiles.add(file);
+				}
+			}
+		}
+		Set<File> dependents = new LinkedHashSet<>();
+		Set<File> visited = new HashSet<>();
+		for (File file : oldFiles) {
+			List<File> deps = new ArrayList<>();
+			collectDependencies(file, deps, visited);
+			for (File dep : deps) {
+				if (!isInFolder(dep, root)) {
+					dependents.add(dep);
+				}
+			}
+		}
+
+		// forget everything about the project
+		for (File file : oldFiles) {
+			NsInfo info = getNamespaceInfo(file);
+			if (info != null && info.namespace instanceof KimNamespace
+					&& ((KimNamespace) info.namespace).getEObject() instanceof Namespace) {
+				Namespace namespace = (Namespace) ((KimNamespace) info.namespace).getEObject();
+				if (namespace.eResource() != null) {
+					Kim.INSTANCE.removeNamespace(namespace);
+				} else if (project instanceof KimProject) {
+					((KimProject) project).removeNamespace(info.namespace.getName());
+				}
+				Kim.INSTANCE.removeNamespaceConcepts(namespace);
+				sortedNames.remove(info.namespace.getName());
+				namespaceFiles.remove(info.namespace.getName());
+			}
+			if (dependencyGraph != null) {
+				dependencyGraph.removeVertex(file);
+			}
+			dependentResources.remove(file);
+			nonDependentResources.remove(file);
+		}
+		behaviorFiles.removeIf(file -> isInFolder(file, root));
+
+		// read the files on disk again: none of them is known, so all are loaded
+		projectLocations.add(project.getRoot());
+		loadResources(project);
+		List<IKimNamespace> ret = new ArrayList<>(doLoad(false));
+
+		// namespaces in other projects that used the old ones
+		List<File> toReload = new ArrayList<>();
+		for (File dependent : dependents) {
+			if (getNamespaceInfo(dependent) != null && dependent.exists()) {
+				toReload.add(dependent);
+			}
+		}
+		if (!toReload.isEmpty()) {
+			ret.addAll(loadFiles(toReload, true));
+		}
+
+		return ret;
+	}
+
+	private static boolean isInFolder(File file, File folder) {
+		return file.getAbsoluteFile().toPath().normalize().startsWith(folder.getAbsoluteFile().toPath().normalize());
 	}
 
 	@Override
