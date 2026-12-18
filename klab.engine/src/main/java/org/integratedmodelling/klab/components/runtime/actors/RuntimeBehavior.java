@@ -85,6 +85,12 @@ import org.integratedmodelling.klab.scale.Scale;
 import org.integratedmodelling.klab.utils.Pair;
 import org.springframework.http.ResponseEntity;
 
+import kong.unirest.HttpResponse;
+import kong.unirest.JsonNode;
+import kong.unirest.Unirest;
+import kong.unirest.json.JSONArray;
+import kong.unirest.json.JSONObject;
+
 import akka.actor.typed.ActorRef;
 
 /**
@@ -556,6 +562,95 @@ public class RuntimeBehavior {
             }
             scope.getRuntimeScope().getMonitor().debug(args.toArray());
         }
+    }
+    
+ @Action(id = "request", fires = Type.STRING, description = "Make an Async POST Request with the given params to a RESTful API in reaction to something")
+    
+    /*
+     * GET probably doesn't make much sense if not done in context specific situations.
+     * In most cases, it should make sense to send the observed context in the session
+     * the context is usually tied to session, and in the k.Actor a param "space": true must be set
+     */
+    
+    public static class Request extends KlabActionExecutor {
+    	public Request(IActorIdentity<KlabMessage> identity, IParameters<String> arguments, IKActorsBehavior.Scope scope,
+                ActorRef<KlabMessage> sender, String callId) {
+            super(identity, arguments, scope, sender, callId);
+        }
+    	
+    	@Override
+    	public void run(IKActorsBehavior.Scope scope) {
+    		
+    		System.out.println("Hola!");
+    		List<Object> args = new ArrayList<>();
+            for(Object arg : arguments.values()) {
+                args.add(arg instanceof KActorsValue ? ((KActorsValue) arg).evaluate(scope, identity, true) : arg);
+            }
+            
+            Boolean problem = false;
+            String endpoint = null;
+            JSONObject reqParams = new JSONObject();
+            
+            UserIdentity user = (UserIdentity) session.getUser();
+            String userName = user.getUsername();
+            for (Object arg: args) {
+            	if (arg.toString().contains(":")) {
+            		var params = arg.toString().split(":", 2);
+            		
+            		if (params[0].equals("endpoint")) {
+            			endpoint = params[1];
+            			continue;
+            		}
+            		
+            		if (params[0].contains("space")) {
+            			if (Boolean.parseBoolean(params[1].toString()) == true) {
+            				reqParams.put("space", session.getRootContexts().get(0).getSpace().getShape().toString());
+            			}
+            			continue;
+            		}
+            		reqParams.put(params[0], params[1]);
+            		
+            	} else {
+            		problem = true;
+            		fire("Invalid argument, colon seperated key:value pairs are expected", scope);
+        			break;
+            	}
+            }
+            
+            if (!problem && !(endpoint == null || endpoint.isBlank())) {
+            	reqParams.put("userName", userName);
+            	try {
+            		Unirest
+            		.post(endpoint)
+            		.header("Content-Type", "application/json")
+            		.body(reqParams)
+            		.asJsonAsync(response -> {
+
+                        if (response.getStatus() >= 200 &&
+                            response.getStatus() < 300) {
+
+                            scope.getRuntimeScope().getMonitor()
+                                .info("POST request completed successfully");
+
+                            fire("REQUEST_SENT", scope);
+
+                        } else {
+                            scope.getRuntimeScope().getMonitor()
+                                .warn("POST request failed: HTTP " + response.getStatus());
+
+                            fire("REQUEST_ERROR", scope);
+                        }
+                    });
+                	
+            	} catch(Exception e) {
+            		scope.getRuntimeScope().getMonitor().warn("Error sending the POST request: " + e);
+            		fire("REQUEST_ERROR", scope);
+            	}
+	           
+            } else {
+            fire("Invalid argument usage in Request function: must be [key1:value1], [key2:value2]", scope);
+        }
+    	}
     }
 
     @Action(id = "email", fires = Type.STRING, description = "Send an email")
