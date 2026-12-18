@@ -581,7 +581,6 @@ public class RuntimeBehavior {
     	@Override
     	public void run(IKActorsBehavior.Scope scope) {
     		
-    		System.out.println("Hola!");
     		List<Object> args = new ArrayList<>();
             for(Object arg : arguments.values()) {
                 args.add(arg instanceof KActorsValue ? ((KActorsValue) arg).evaluate(scope, identity, true) : arg);
