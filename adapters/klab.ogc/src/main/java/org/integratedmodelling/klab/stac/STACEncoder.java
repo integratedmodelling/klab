@@ -881,7 +881,8 @@ public class STACEncoder implements IResourceEncoder {
     }
 
     /*
-        To check if an Item (of type HMStacItem) is within a time range
+        To check if an Item (of type HMStacItem) is within a time range: its start/end period covers the range,
+        or, for items with a single datetime, the datetime falls in the range.
      */
     private boolean isWithinRange(HMStacItem item, long startMillis, long endMillis) {
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -889,7 +890,18 @@ public class STACEncoder implements IResourceEncoder {
         String endTimestamp = item.getEndTimestamp();
 
         if (startTimestamp == null || endTimestamp == null) {
-            return true; // Assume the time part is ok
+            String timestamp = item.getTimestamp();
+            if (timestamp == null) {
+                return true; // no time in the item: assume the time part is ok
+            }
+            try {
+                long itemTime = LocalDateTime.parse(timestamp, formatter).atZone(ZoneOffset.UTC).toInstant()
+                        .toEpochMilli();
+                return itemTime >= startMillis && itemTime < endMillis;
+            } catch (Exception e) {
+                e.printStackTrace();
+                return false;
+            }
         }
 
         try {
@@ -912,14 +924,17 @@ public class STACEncoder implements IResourceEncoder {
     private long checkDuration(HMStacItem item, long endMillis) {
     	
     	DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-        if (item.getEndTimestamp() == null) { // assume like it's the correct data
+        // items with a single datetime: start and end are the datetime
+        String endTimestamp = item.getEndTimestamp() != null ? item.getEndTimestamp() : item.getTimestamp();
+        String startTimestamp = item.getStartTimestamp() != null ? item.getStartTimestamp() : endTimestamp;
+        if (endTimestamp == null) { // assume like it's the correct data
         	return 0;
         }
-        
+
         try {
-            long itemEnd = LocalDateTime.parse(item.getEndTimestamp(), formatter).atZone(ZoneOffset.UTC).toInstant()
+            long itemEnd = LocalDateTime.parse(endTimestamp, formatter).atZone(ZoneOffset.UTC).toInstant()
                     .toEpochMilli();
-            long itemStart = LocalDateTime.parse(item.getEndTimestamp(), formatter).atZone(ZoneOffset.UTC).toInstant()
+            long itemStart = LocalDateTime.parse(startTimestamp, formatter).atZone(ZoneOffset.UTC).toInstant()
                     .toEpochMilli();
             
             if (itemStart > endMillis) { // Deprioritize future items since it doesn't make a lot of sense

@@ -42,16 +42,28 @@ public class KimProject implements IKimProject {
 		this.workspace = workspace;
 		this.root = dir;
 		this.name = name;
-		this.properties = new Properties();
+		this.properties = readProperties();
+		// Kim.INSTANCE.registerProject(this);
+	}
+
+	private Properties readProperties() {
+		Properties ret = new Properties();
 		File pfile = new File(this.root + File.separator + "META-INF" + File.separator + "klab.properties");
 		if (pfile.exists()) {
 			try (InputStream inp = new FileInputStream(pfile)) {
-				properties.load(inp);
+				ret.load(inp);
 			} catch (IOException e) {
 				// TODO log error
 			}
 		}
-		// Kim.INSTANCE.registerProject(this);
+		return ret;
+	}
+
+	/**
+	 * Read META-INF/klab.properties again, to pick up changes made outside of k.LAB.
+	 */
+	public void reloadProperties() {
+		this.properties = readProperties();
 	}
 
 	@Override

@@ -92,6 +92,18 @@ public interface IKimLoader {
 	Iterable<IKimNamespace> getNamespaces();
 
 	/**
+	 * Reload a project from scratch, reading every file again from disk: namespaces of files
+	 * added, changed or removed outside of k.LAB are added, reloaded or forgotten, and the
+	 * project properties are read again. Namespaces of other projects that import the
+	 * project's are reloaded too. A project that is not loaded yet is simply loaded.
+	 *
+	 * @param projectRoot
+	 *            the root folder of the project
+	 * @return the namespaces loaded again
+	 */
+	Collection<IKimNamespace> reloadProject(File projectRoot);
+
+	/**
 	 * Rescan the projects to pick up changes; optionally perform a full clean
 	 * reload of everything.
 	 * 

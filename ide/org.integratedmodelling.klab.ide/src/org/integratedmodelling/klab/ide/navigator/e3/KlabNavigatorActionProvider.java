@@ -54,6 +54,10 @@ public class KlabNavigatorActionProvider extends CommonActionProvider {
                 (project) -> KlabNavigatorActions.addNamespace(project));
         action("New behavior...", "Create a new behavior", "cog_add.png", EProject.class,
                 (project) -> KlabNavigatorActions.addBehavior(project));
+        action("Reload project", "Reload the whole project from disk, picking up files changed outside the modeller",
+                "refresh.gif", EProject.class, (project) -> KlabNavigatorActions.reloadProject(project)).activate()
+                        // worldview concepts are used without imports, so their users would not be reloaded
+                        .onlyIf((project) -> !((EProject) project).isWorldview());
         action("Deactivate project", "Ignore the project until reset (requires engine restart)", "dontgothere.png",
                 EProject.class, (project) -> KlabNavigatorActions.deactivate(project));
         action("Edit references", "Edit the bibliographic references and sections linked to the project", "documentation.gif",

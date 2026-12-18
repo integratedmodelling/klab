@@ -44,6 +44,7 @@ import org.integratedmodelling.klab.Indexing;
 import org.integratedmodelling.klab.Klab;
 import org.integratedmodelling.klab.Logging;
 import org.integratedmodelling.klab.Models;
+import org.integratedmodelling.klab.Namespaces;
 import org.integratedmodelling.klab.Network;
 import org.integratedmodelling.klab.Observables;
 import org.integratedmodelling.klab.Observations;
@@ -1779,6 +1780,48 @@ public class Session extends GroovyObjectSupport
                     refreshed.resynchronizeResources();
                     monitor.send(Message.create(token, IMessage.MessageClass.ProjectLifecycle,
                             IMessage.Type.RefreshProjectResources, Resources.INSTANCE.createProjectDescriptor(refreshed))
+                            .inResponseTo(message));
+                }
+            }.start();
+            break;
+        case ReloadProject:
+            // read the whole project again from disk, so that files written outside k.LAB are picked
+            // up, then reply with the project descriptor as for RefreshProjectResources
+            final Project reloaded = project;
+            if (reloaded.getStatement().getDefinedWorldview() != null) {
+                // namespaces using worldview concepts need no import, so they would not be reloaded
+                // and would keep the released concepts
+                monitor.error("worldview project " + reloaded.getName() + " cannot be reloaded: restart the engine");
+                monitor.send(Message.create(token, IMessage.MessageClass.ProjectLifecycle,
+                        IMessage.Type.ReloadProject, Resources.INSTANCE.createProjectDescriptor(reloaded))
+                        .inResponseTo(message));
+                break;
+            }
+            new Thread(){
+                @Override
+                public void run() {
+                    try {
+                        Set<String> before = new HashSet<>();
+                        for (IKimNamespace ns : reloaded.getStatement().getNamespaces()) {
+                            if (ns != null) {
+                                before.add(ns.getName());
+                            }
+                        }
+                        Resources.INSTANCE.getLoader().reloadProject(reloaded.getRoot());
+                        // release whatever the namespaces removed from disk had registered
+                        for (String name : before) {
+                            if (Kim.INSTANCE.getNamespace(name) == null) {
+                                Models.INSTANCE.releaseNamespace(name, monitor);
+                                Namespaces.INSTANCE.release(name, monitor);
+                            }
+                        }
+                        reloaded.resynchronizeResources();
+                        monitor.info("project " + reloaded.getName() + " reloaded");
+                    } catch (Throwable e) {
+                        monitor.error("error reloading project " + reloaded.getName() + ": " + e.getMessage());
+                    }
+                    monitor.send(Message.create(token, IMessage.MessageClass.ProjectLifecycle,
+                            IMessage.Type.ReloadProject, Resources.INSTANCE.createProjectDescriptor(reloaded))
                             .inResponseTo(message));
                 }
             }.start();
