@@ -44,6 +44,7 @@ import org.hortonmachine.gears.utils.crs.HMCrsRegistry;
 import org.hortonmachine.gears.utils.crs.HMCrsTransformer;
 import org.integratedmodelling.klab.api.data.IGeometry;
 import org.integratedmodelling.klab.api.data.IGeometry.Dimension.Type;
+import org.integratedmodelling.klab.Urn;
 import org.integratedmodelling.klab.api.data.IResource;
 import org.integratedmodelling.klab.api.data.adapters.IKlabData.Builder;
 import org.integratedmodelling.klab.api.data.adapters.IResourceEncoder;
@@ -371,7 +372,8 @@ public class STACEncoder implements IResourceEncoder {
                 	    .filter(assetPredicate)
                 	    .toList();
                 scope.getMonitor().debug("Found " + assets.size() + " Assets to get the requested geometry");
-                var source = STACFeatureExtension.getFeatures(assets);
+                // the GeoParquet assets are read only on the extent of the context
+                var source = STACFeatureExtension.getFeatures(assets, contextExtent(space));
                 encoder = new VectorEncoder();
                 ((VectorEncoder) encoder).encodeFromFeatures(source, resource, urnParameters, geometry, builder, scope);
                 manager.close();
@@ -435,9 +437,9 @@ public class STACEncoder implements IResourceEncoder {
                         + time2.getStart() + " - " + time2.getEnd());
             }
 
-            if (resource.getType() == IArtifact.Type.OBJECT) {
-                // vectors (only the vector imports keep the OBJECT type): the features of the vector assets,
-                // or the items themselves if no asset is selected
+            if (isVectorRequest(resource, urnParameters)) {
+                // vectors (only the vector imports keep the OBJECT type, or have attributes): the features of
+                // the vector assets, or the items themselves if no asset is selected
                 try {
                     FeatureSource<SimpleFeatureType, SimpleFeature> source;
                     if (assetPredicate != null) {
@@ -446,7 +448,7 @@ public class STACEncoder implements IResourceEncoder {
                             throw new KlabIllegalStateException("No STAC assets found for this context");
                         }
                         scope.getMonitor().debug("Found " + assets.size() + " assets for the requested geometry");
-                        source = STACFeatureExtension.getFeatures(assets);
+                        source = STACFeatureExtension.getFeatures(assets, contextExtent(space));
                     } else {
                         List<SimpleFeature> features = items.stream().map(HMStacItem::getFeature).toList();
                         SimpleFeatureType featureType = features.get(0).getFeatureType();
@@ -535,8 +537,8 @@ public class STACEncoder implements IResourceEncoder {
             		bboxLL.get(3)
             });
             
-            if (assetPredicate == null || 
-            		resource.getType() != org.integratedmodelling.klab.api.provenance.IArtifact.Type.NUMBER) {
+            if (assetPredicate == null || isVectorRequest(resource, urnParameters)
+                    || resource.getType() != org.integratedmodelling.klab.api.provenance.IArtifact.Type.NUMBER) {
             	// If it was raster, then it necessarily should have been number, 
                 // let's assume object means vector
                 scope.getMonitor().debug("Query STAC " + collectionUrl + "to get the features");
@@ -569,7 +571,7 @@ public class STACEncoder implements IResourceEncoder {
                     	    .toList();
                     scope.getMonitor().debug("Found " + assets.size() + " Assets to get the requested geometry");
                     try {
-                        source = STACFeatureExtension.getFeatures(assets);
+                        source = STACFeatureExtension.getFeatures(assets, contextExtent(space));
                         encoder = new VectorEncoder();
                         ((VectorEncoder) encoder).encodeFromFeatures(source, resource, urnParameters, geometry, builder, scope);
                     } catch (Exception e) {
@@ -992,6 +994,32 @@ public class STACEncoder implements IResourceEncoder {
                 .setRegion(contextRegion).setCrs(contextCrs).build();
         contextRaster.mapRaster(null, raster, mergeMode);
         return contextRaster.buildCoverage();
+    }
+
+    /**
+     * A vector resource read as vector: its type is OBJECT, or it is a vector resource whose attribute is requested
+     * (<code>#attribute</code>), which takes the type of the attribute (as NUMBER) and is rasterized by the
+     * {@link VectorEncoder}. Only the vector STAC resources have attributes, the rasters have none.
+     *
+     * @return true if the resource is read through its features.
+     */
+    private static boolean isVectorRequest(IResource resource, Map<String, String> urnParameters) {
+        if (resource.getType() == IArtifact.Type.OBJECT) {
+            return true;
+        }
+        String attribute = urnParameters == null ? null : urnParameters.get(Urn.SINGLE_PARAMETER_KEY);
+        return attribute != null && resource.getAttributes() != null
+                && resource.getAttributes().stream().anyMatch(a -> attribute.equalsIgnoreCase(a.getName()));
+    }
+
+    /**
+     * @return the extent of the context in its own CRS, for the readers that transform it to the CRS of the
+     *         data, as the GeoParquet bbox filter.
+     */
+    private static ReferencedEnvelope contextExtent(Space space) {
+        IEnvelope envelope = space.getEnvelope();
+        return new ReferencedEnvelope(envelope.getMinX(), envelope.getMaxX(), envelope.getMinY(), envelope.getMaxY(),
+                space.getProjection().getCoordinateReferenceSystem());
     }
 
     /**

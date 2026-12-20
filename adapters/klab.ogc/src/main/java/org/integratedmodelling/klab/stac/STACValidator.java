@@ -98,7 +98,9 @@ public class STACValidator implements IResourceValidator {
 	
 	        }
 	        
-	        if (assetNode == null || assetNode.getJSONObject(assetNode.keys().next()).get("href").toString().endsWith("json")) {
+	        JSONObject vectorAsset = assetNode == null ? null : assetNode.getJSONObject(assetNode.keys().next());
+	        if (vectorAsset == null || vectorAsset.get("href").toString().endsWith("json")
+	                || STACFeatureExtension.isGeoParquet(vectorAsset)) {
 	        	// Importing Vector from STAC
 	        	if (assetNode == null) { // Import all the features from STAC 
 	        		monitor.info("Importing Vectors from STAC Item Geometries from Item Metadata");
@@ -108,10 +110,11 @@ public class STACValidator implements IResourceValidator {
 	        		monitor.info("Targetting Vector Assets from STAC Items");
 	        		Map<String, Class<?>> attributeTypes = new HashMap<>();
 	        		try {
-	        			var source = STACFeatureExtension.getFeatures(assetNode.getJSONObject(assetNode.keys().next()));
+	        			// GeoParquet from the metadata of the file, GeoJSON from its features
+	        			var schema = STACFeatureExtension.getSchema(vectorAsset);
 		        		
-		        		String geomName = source.getSchema().getGeometryDescriptor().getName().toString();
-		        		for (AttributeDescriptor ad : source.getSchema().getAttributeDescriptors()) {
+		        		String geomName = schema.getGeometryDescriptor().getName().toString();
+		        		for (AttributeDescriptor ad : schema.getAttributeDescriptors()) {
 
 		        			if (ad.getLocalName().equals(geomName)) {
 		        				// set shape dimensionality from geometry type: 0 = point, 1 = line, 2 = polygon
