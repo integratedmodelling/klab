@@ -1,6 +1,8 @@
 package org.integratedmodelling.klab.dataflow;
 
 import java.util.ArrayList;
+
+import org.integratedmodelling.klab.api.model.IAnnotation;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -689,7 +691,16 @@ public class DataflowCompiler {
 					ret.addComputation(resource, scope.getMonitor().getIdentity().getParentIdentity(ISession.class));
 				}
 
-				ret.getAnnotations().addAll(Annotations.INSTANCE.collectAnnotations(observable, model));
+				List<IAnnotation> annotations = new ArrayList<>(
+						Annotations.INSTANCE.collectAnnotations(observable, model));
+				// corner case: a @colormap declared on the model overrides the one inherited from the
+				// observable's concepts (e.g. @colormap(name='elevation') on geography:Elevation)
+				model.getAnnotations().stream().filter(a -> "colormap".equals(a.getName())).findFirst()
+						.ifPresent(modelColormap -> {
+							annotations.removeIf(a -> "colormap".equals(a.getName()));
+							annotations.add(modelColormap);
+						});
+				ret.getAnnotations().addAll(annotations);
 				for (IDocumentation documentation : model.getDocumentation()) {
 					ret.addDocumentation(documentation);
 				}
