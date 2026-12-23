@@ -73,6 +73,8 @@ import org.integratedmodelling.klab.engine.resources.CoreOntology.NS;
 import org.integratedmodelling.klab.engine.resources.Worldview;
 import org.integratedmodelling.klab.engine.runtime.Session;
 import org.integratedmodelling.klab.engine.runtime.api.IRuntimeScope;
+import org.integratedmodelling.klab.engine.runtime.archive.ResultsArchiveBuilder;
+import org.integratedmodelling.klab.utils.ZipUtils;
 import org.integratedmodelling.klab.exceptions.KlabIOException;
 import org.integratedmodelling.klab.exceptions.KlabIllegalArgumentException;
 import org.integratedmodelling.klab.owl.Observable;
@@ -668,6 +670,68 @@ public class RuntimeBehavior {
                 }
 
             }.start();
+        }
+    }
+
+    @Action(id = "archive", fires = Type.ANYVALUE, description = "Write the results archive of a context (dataflow, data for every "
+            + "timeslice, k.IM sources, report, documentation, manifest and an index.html overview), the same as 'Export results "
+            + "archive' in the modeler. Arguments: an observation in the context (default: the current context) and the "
+            + "destination, relative to the export folder unless absolute. A destination ending in .zip is written as a zip, "
+            + "anything else is a folder the archive is unzipped into. Fires the file or folder written.")
+    public static class Archive extends KlabActionExecutor {
+
+        public Archive(IActorIdentity<KlabMessage> identity, IParameters<String> arguments, IKActorsBehavior.Scope scope,
+                ActorRef<KlabMessage> sender, String callId) {
+            super(identity, arguments, scope, sender, callId);
+        }
+
+        @Override
+        public void run(IKActorsBehavior.Scope scope) {
+
+            IObservation observation = null;
+            String destination = null;
+            for (Object arg : arguments.getUnnamedArguments()) {
+                Object value = arg instanceof KActorsValue ? ((KActorsValue) arg).evaluate(scope, identity, true) : arg;
+                if (value instanceof IObservation && observation == null) {
+                    observation = (IObservation) value;
+                } else if ((value instanceof String || value instanceof File) && destination == null) {
+                    destination = value.toString();
+                }
+                // anything else (e.g. the view fired by context() for a table) means "the current context"
+            }
+            if (observation == null) {
+                observation = identity.getParentIdentity(Session.class).getState().getCurrentContext();
+            }
+            if (observation == null || destination == null) {
+                fail(scope, "archive needs a context (none is active) and a destination");
+                return;
+            }
+
+            /*
+             * the archive is of the whole context: go up from whatever observation we were given.
+             * Done synchronously, so that a script can reset the context right after.
+             */
+            IObservation context = observation instanceof ISubject && observation.getContext() == null ? observation
+                    : ((IRuntimeScope) observation.getScope()).getRootSubject();
+
+            File archive = null;
+            try {
+                archive = new ResultsArchiveBuilder(context).build();
+                File output = Configuration.INSTANCE.getExportFile(destination);
+                if (destination.toLowerCase().endsWith(".zip")) {
+                    FileUtils.copyFile(archive, output);
+                } else {
+                    output.mkdirs();
+                    ZipUtils.unzip(archive, output);
+                }
+                fire(output, scope);
+            } catch (Throwable t) {
+                fail(scope, t);
+            } finally {
+                if (archive != null) {
+                    FileUtils.deleteQuietly(archive);
+                }
+            }
         }
     }
 

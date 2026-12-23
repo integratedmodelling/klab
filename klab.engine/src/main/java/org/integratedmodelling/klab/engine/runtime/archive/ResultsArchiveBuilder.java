@@ -1,5 +1,6 @@
 package org.integratedmodelling.klab.engine.runtime.archive;
 
+import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -14,12 +15,20 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+import javax.imageio.ImageIO;
+
+import org.integratedmodelling.kim.api.IContextualizable;
 import org.integratedmodelling.kim.api.IKimNamespace;
+import org.integratedmodelling.kim.api.IKimProject;
 import org.integratedmodelling.klab.Observations;
 import org.integratedmodelling.klab.Version;
 import org.integratedmodelling.klab.api.data.ILocator;
 import org.integratedmodelling.klab.api.data.adapters.IResourceImporter;
+import org.integratedmodelling.klab.api.documentation.IReport;
+import org.integratedmodelling.klab.api.documentation.IReport.View;
 import org.integratedmodelling.klab.api.model.INamespace;
 import org.integratedmodelling.klab.api.observations.IObservation;
 import org.integratedmodelling.klab.api.observations.IObservationGroup;
@@ -33,8 +42,10 @@ import org.integratedmodelling.klab.components.localstorage.impl.TimesliceLocato
 import org.integratedmodelling.klab.components.runtime.observations.State;
 import org.integratedmodelling.klab.dataflow.Actuator;
 import org.integratedmodelling.klab.dataflow.Dataflow;
+import org.integratedmodelling.klab.documentation.Report;
 import org.integratedmodelling.klab.engine.runtime.api.IRuntimeScope;
 import org.integratedmodelling.klab.exceptions.KlabIOException;
+import org.integratedmodelling.klab.rest.DocumentationNode;
 import org.integratedmodelling.klab.rest.StateSummary;
 import org.integratedmodelling.klab.utils.FileUtils;
 
@@ -51,8 +62,15 @@ import org.integratedmodelling.klab.utils.ZipUtils;
  * data/&lt;actuator&gt;__&lt;yyyy-MM-ddTHHmmssZ&gt;.tiff  each later timeslice where the state changed (UTC start)
  * data/&lt;actuator&gt;.json                  observation groups, as GeoJSON
  * kim/&lt;project&gt;/&lt;path&gt;.kim              source of every namespace whose models were used
+ * documentation/report/&lt;view&gt;.json      the context's report, one file per view, as the explorer gets it
+ * documentation/projects/&lt;project&gt;/...   the documentation files of the namespaces in kim/
+ * preview/&lt;same name as the tiff&gt;.png    a rendered preview of each GeoTIFF, as shown in the explorer
+ * preview/&lt;actuator&gt;.svg               a simplified map of each GeoJSON
  * manifest.json                         explicit links between all of the above
+ * index.html                            a readable overview of all of the above, for people
  * </pre>
+ *
+ * The HTML page is only a convenience: tools should read manifest.json and the JSON report views.
  *
  * File names start with the name of the actuator that computed the observation, which is the name
  * the k.DL code uses for it. Raster sidecar files written by the exporter (QGIS style, raster
@@ -64,6 +82,19 @@ public class ResultsArchiveBuilder {
     public static final String MANIFEST_FILE = "manifest.json";
     public static final String DATA_DIR = "data";
     public static final String KIM_DIR = "kim";
+    public static final String DOCUMENTATION_DIR = "documentation";
+    public static final String PREVIEW_DIR = "preview";
+    public static final String INDEX_FILE = "index.html";
+
+    /** Maximum size in pixels of the PNG previews, as the explorer asks for its maps. */
+    private static final int[] PREVIEW_VIEWPORT = {800, 800};
+
+    /**
+     * The report views that are exported. PROVENANCE and REFERENCES are left out: the first is
+     * always empty and the second is not implemented (references are part of the REPORT view).
+     */
+    private static final View[] REPORT_VIEWS = {View.REPORT, View.FIGURES, View.TABLES, View.RESOURCES,
+            View.MODELS};
 
     private static final DateTimeFormatter FILE_TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HHmmss'Z'")
             .withZone(ZoneOffset.UTC);
@@ -77,6 +108,13 @@ public class ResultsArchiveBuilder {
     private final Map<String, Actuator> actuatorsByDefinition = new HashMap<>();
     private final Map<String, INamespace> namespaces = new LinkedHashMap<>();
     private final Map<String, String> kimPaths = new HashMap<>();
+    private final Map<String, File> projectRoots = new LinkedHashMap<>();
+    private final Map<View, List<DocumentationNode>> reportViews = new HashMap<>();
+    private final Map<String, Set<String>> documentedIds = new LinkedHashMap<>();
+
+    /** @documented(id), @documented("id"), @documented(value = id) or @documented(id = id) */
+    private static final Pattern DOCUMENTED = Pattern
+            .compile("@documented\\s*\\(\\s*(?:(?:value|id)\\s*=\\s*)?[\"']?([A-Za-z0-9_.\\-]+)");
     private final Set<String> usedBaseNames = new HashSet<>();
     private final List<String> warnings = new ArrayList<>();
 
@@ -109,6 +147,7 @@ public class ResultsArchiveBuilder {
             }
 
             List<Map<String, Object>> kim = writeKim(new File(staging, KIM_DIR));
+            Map<String, Object> documentation = writeDocumentation(staging);
 
             List<Map<String, Object>> observations = new ArrayList<>();
             for (IArtifact child : scope.getChildArtifactsOf(context)) {
@@ -127,8 +166,20 @@ public class ResultsArchiveBuilder {
             manifest.put("context", ctx);
             manifest.put("dataflow", DATAFLOW_FILE);
             manifest.put("observations", observations);
+            manifest.put("dataflowTree", dataflow == null ? new ArrayList<>() : dataflowTree(dataflow, observations));
             manifest.put("kim", kim);
+            manifest.put("documentation", documentation);
+            manifest.put("html", INDEX_FILE);
             manifest.put("warnings", warnings);
+            try {
+                IReport report = scope.getReport();
+                writeString(new File(staging, INDEX_FILE), new ResultsArchiveHtml(manifest, reportViews,
+                        report instanceof Report ? (Report) report : null).render());
+            } catch (Throwable t) {
+                manifest.remove("html");
+                warnings.add("the HTML overview could not be written: "
+                        + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
+            }
             // not JsonUtils.printAsJson: it unwraps single-element arrays, which breaks the schema
             writeString(new File(staging, MANIFEST_FILE),
                     new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT).writeValueAsString(manifest));
@@ -180,6 +231,67 @@ public class ResultsArchiveBuilder {
         }
     }
 
+    /**
+     * The actuators of the dataflow as a tree of dependencies: each node is computed from its
+     * children. A child that was already computed elsewhere in the dataflow is a reference: it has
+     * no children of its own and points to the observation computed by the original.
+     */
+    private List<Map<String, Object>> dataflowTree(Dataflow dataflow, List<Map<String, Object>> observations) {
+        Map<String, Object> observationIds = new HashMap<>();
+        for (Map<String, Object> o : observations) {
+            if (o.get("actuator") != null) {
+                observationIds.put(o.get("actuator").toString(), o.get("id"));
+            }
+        }
+        List<Map<String, Object>> ret = new ArrayList<>();
+        for (IActuator child : dataflow.getChildren()) {
+            treeNodes(child, observationIds, ret);
+        }
+        return ret;
+    }
+
+    private void treeNodes(IActuator actuator, Map<String, Object> observationIds, List<Map<String, Object>> out) {
+
+        if (!(actuator instanceof Actuator) || actuator instanceof Dataflow || actuator.getName() == null) {
+            // child dataflows and anonymous actuators are not shown: their children take their place
+            for (IActuator child : actuator.getChildren()) {
+                treeNodes(child, observationIds, out);
+            }
+            return;
+        }
+
+        Actuator a = (Actuator) actuator;
+        Map<String, Object> node = new LinkedHashMap<>();
+        node.put("name", a.getName());
+        node.put("alias", a.getAlias());
+        node.put("observable", a.getObservable() == null ? null : a.getObservable().getDefinition());
+        node.put("model", a.getModel() == null ? null : a.getModel().getName());
+        node.put("observation", observationIds.get(a.getName()));
+        boolean reference = a.isReference() || a.isInput();
+        node.put("reference", reference);
+
+        List<String> computations = new ArrayList<>();
+        for (IContextualizable c : a.getComputation()) {
+            if (c.getUrn() != null) {
+                computations.add("resource " + c.getUrn());
+            } else if (c.getServiceCall() != null) {
+                computations.add(c.getServiceCall().getName());
+            } else if (c.getType() != null) {
+                computations.add(c.getType().name().toLowerCase());
+            }
+        }
+        node.put("computations", computations);
+
+        List<Map<String, Object>> children = new ArrayList<>();
+        if (!reference) {
+            for (IActuator child : a.getChildren()) {
+                treeNodes(child, observationIds, children);
+            }
+        }
+        node.put("children", children);
+        out.add(node);
+    }
+
     private void register(String name, Actuator actuator) {
         Actuator existing = actuatorsByName.get(name);
         // prefer the actuator that carries the model that computed the observation
@@ -223,6 +335,9 @@ public class ResultsArchiveBuilder {
                     : (statement == null || statement.getProject() == null ? null : statement.getProject().getRoot());
 
             entry.put("project", project);
+            if (project != null && root != null) {
+                projectRoots.putIfAbsent(project, root);
+            }
 
             String source = null;
             if (snapshot != null) {
@@ -250,6 +365,9 @@ public class ResultsArchiveBuilder {
                 File out = new File(kimDir.getParentFile(), path);
                 out.getParentFile().mkdirs();
                 writeString(out, source);
+                if (project != null) {
+                    collectDocumentedIds(project, source);
+                }
                 entry.put("path", path);
                 kimPaths.put(namespace.getId(), path);
             }
@@ -271,6 +389,120 @@ public class ResultsArchiveBuilder {
             }
         }
         return file != null ? file.getName() : (namespaceId + ".kim");
+    }
+
+    /*
+     * ------------------------------------------------------------------ documentation
+     */
+
+    /**
+     * Write the report views as raw JSON (the same documentation nodes the explorer receives) and
+     * copy the project documentation used by the namespaces in the archive. Must run after
+     * {@link #writeKim(File)}, which collects the projects.
+     */
+    private Map<String, Object> writeDocumentation(File staging) throws IOException {
+
+        Map<String, Object> ret = new LinkedHashMap<>();
+
+        List<Map<String, Object>> views = new ArrayList<>();
+        ret.put("report", views);
+        IReport report = scope.getReport();
+        if (report instanceof Report) {
+            File reportDir = new File(staging, DOCUMENTATION_DIR + "/report");
+            reportDir.mkdirs();
+            ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT)
+                    .enable(SerializationFeature.WRITE_NULL_MAP_VALUES).disable(SerializationFeature.FAIL_ON_EMPTY_BEANS);
+            for (View view : REPORT_VIEWS) {
+                String name = view.name().toLowerCase();
+                try {
+                    List<DocumentationNode> nodes = ((Report) report).getView(view, null);
+                    if (nodes == null || nodes.isEmpty()) {
+                        continue;
+                    }
+                    reportViews.put(view, nodes);
+                    String path = DOCUMENTATION_DIR + "/report/" + name + ".json";
+                    writeString(new File(staging, path), mapper.writeValueAsString(nodes));
+                    Map<String, Object> entry = new LinkedHashMap<>();
+                    entry.put("view", name);
+                    entry.put("path", path);
+                    entry.put("nodes", nodes.size());
+                    views.add(entry);
+                } catch (Throwable t) {
+                    warnings.add("report view " + name + " could not be exported: "
+                            + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
+                }
+            }
+        } else {
+            warnings.add("no report is available for context " + context.getId());
+        }
+
+        List<Map<String, Object>> projects = new ArrayList<>();
+        ret.put("projects", projects);
+        for (Map.Entry<String, File> project : projectRoots.entrySet()) {
+            Set<String> docIds = documentedIds.get(project.getKey());
+            File docs = new File(project.getValue(), IKimProject.DOCUMENTATION_FOLDER);
+            if (docIds == null || docIds.isEmpty() || !docs.isDirectory()) {
+                continue;
+            }
+            /*
+             * Only the catalogs that the @documented annotations of the archived namespaces point
+             * to, plus the project's references, which any of them may cite.
+             */
+            Set<String> relativePaths = new java.util.TreeSet<>();
+            for (String docId : docIds) {
+                relativePaths.add(documentationPath(docId));
+            }
+            relativePaths.add("references.json");
+
+            String path = DOCUMENTATION_DIR + "/projects/" + safe(project.getKey());
+            List<String> files = new ArrayList<>();
+            for (String relative : relativePaths) {
+                File source = new File(docs, relative);
+                if (source.isFile()) {
+                    FileUtils.copyFile(source, new File(staging, path + "/" + relative));
+                    files.add(path + "/" + relative);
+                }
+            }
+            if (files.isEmpty()) {
+                continue;
+            }
+            List<String> ids = new ArrayList<>(docIds);
+            ids.sort(null);
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("project", project.getKey());
+            entry.put("path", path);
+            entry.put("documentedIds", ids);
+            entry.put("files", files);
+            projects.add(entry);
+        }
+
+        return ret;
+    }
+
+    /**
+     * The documentation ids in the @documented annotations of a k.IM source, wherever they are
+     * (namespace, models, tables): the engine only looks at those of models, but all of them
+     * document the namespace.
+     */
+    private void collectDocumentedIds(String project, String source) {
+        Matcher m = DOCUMENTED.matcher(source);
+        while (m.find()) {
+            documentedIds.computeIfAbsent(project, p -> new java.util.TreeSet<>()).add(m.group(1));
+        }
+    }
+
+    /**
+     * The path of the catalog for a documentation id within the project's documentation folder,
+     * as in IDocumentation.getDocumentationFile(), which cannot be used here because it creates
+     * the folders it walks.
+     */
+    private static String documentationPath(String docId) {
+        String[] path = docId.split("\\.");
+        StringBuilder ret = new StringBuilder();
+        for (int i = 0; i < path.length - 1; i++) {
+            ret.append(path[i]).append('/');
+        }
+        return ret.append("documentation.json").toString();
     }
 
     /*
@@ -387,7 +619,84 @@ public class ResultsArchiveBuilder {
             }
         }
         f.put("sidecars", sidecars);
+        writePreview(state, locator, fileName, dataDir.getParentFile(), f);
         files.add(f);
+    }
+
+    /**
+     * Render the slice to a PNG as the explorer does, and record the legend of the colors used. Both
+     * are only there for people to look at the results: a failure is a warning, never an error.
+     */
+    private void writePreview(IState state, ILocator locator, String fileName, File staging, Map<String, Object> f) {
+
+        Map<String, Object> statistics = null;
+        try {
+            StateSummary summary = Observations.INSTANCE.getStateSummary(state, locator);
+            if (summary != null && summary.getColormap() != null) {
+                Map<String, Object> legend = new LinkedHashMap<>();
+                legend.put("type", summary.getColormap().getType() == null ? null : summary.getColormap().getType().name());
+                legend.put("colors", summary.getColormap().getColors());
+                legend.put("labels", summary.getColormap().getLabels());
+                legend.put("range", summary.getRange());
+                f.put("legend", legend);
+            }
+            if (summary != null && state.getDataKey() == null && state.getType() == IArtifact.Type.NUMBER) {
+                statistics = statistics(state, summary);
+                f.put("statistics", statistics);
+            }
+        } catch (Throwable t) {
+            // the legend and statistics are optional
+        }
+
+        try {
+            /*
+             * false: a single-valued state would otherwise be drawn as its value in white text,
+             * which cannot be seen on a white page. Paint it in one color instead.
+             */
+            BufferedImage image = Renderer.INSTANCE.render(state, locator, PREVIEW_VIEWPORT, false);
+            if (statistics != null && Boolean.TRUE.equals(statistics.get("singleValued"))) {
+                statistics.put("previewColor",
+                        String.format("#%06x", Renderer.SINGLE_VALUE_COLOR.getRGB() & 0xFFFFFF));
+            }
+            File previewDir = new File(staging, PREVIEW_DIR);
+            previewDir.mkdirs();
+            String path = PREVIEW_DIR + "/" + fileName + ".png";
+            ImageIO.write(image, "png", new File(staging, path));
+            f.put("preview", path);
+        } catch (Throwable t) {
+            warnings.add("no preview could be rendered for " + fileName + ": "
+                    + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
+        }
+    }
+
+
+    /**
+     * Statistics of a numeric slice. A single-valued slice renders as a blank image, because there
+     * is no range to color: its value is what people need to see.
+     */
+    private Map<String, Object> statistics(IState state, StateSummary summary) {
+        Map<String, Object> ret = new LinkedHashMap<>();
+        List<Double> range = summary.getRange();
+        if (range != null && range.size() == 2) {
+            putFinite(ret, "min", range.get(0));
+            putFinite(ret, "max", range.get(1));
+        }
+        putFinite(ret, "mean", summary.getMean());
+        putFinite(ret, "nodataPercentage", summary.getNodataPercentage());
+        ret.put("singleValued", summary.isSingleValued() && !summary.isDegenerate());
+        if (state.getObservable().getUnit() != null) {
+            ret.put("unit", state.getObservable().getUnit().toString());
+        } else if (state.getObservable().getCurrency() != null) {
+            ret.put("unit", state.getObservable().getCurrency().toString());
+        }
+        return ret;
+    }
+
+    /** NaN and infinities are not valid JSON: leave them out. */
+    private static void putFinite(Map<String, Object> map, String key, Double value) {
+        if (value != null && Double.isFinite(value)) {
+            map.put(key, value);
+        }
     }
 
     /**
@@ -417,7 +726,45 @@ public class ResultsArchiveBuilder {
         if (out != null && out.exists()) {
             Map<String, Object> f = new LinkedHashMap<>();
             f.put("path", DATA_DIR + "/" + out.getName());
+            writeVectorPreview(group, out, baseName, dataDir.getParentFile(), f);
             files.add(f);
+        }
+    }
+
+    /**
+     * Draw the GeoJSON as an SVG map (see {@link ResultsArchiveSvg}, which also keeps it small). Only
+     * there for people to look at the results: a failure is a warning, never an error.
+     */
+    private void writeVectorPreview(IObservation group, File geojson, String baseName, File staging,
+            Map<String, Object> f) {
+
+        String fileName = uniqueFileName(baseName);
+        try {
+            boolean geographic = group.getScale().getSpace() != null
+                    && group.getScale().getSpace().getProjection() != null
+                    && !group.getScale().getSpace().getProjection().isMeters();
+            new File(staging, PREVIEW_DIR).mkdirs();
+            String path = PREVIEW_DIR + "/" + fileName + ".svg";
+            ResultsArchiveSvg.Result result = ResultsArchiveSvg.write(geojson, new File(staging, path), geographic);
+            if (result.message != null) {
+                warnings.add("no preview could be drawn for " + fileName + ": " + result.message);
+                return;
+            }
+            f.put("preview", path);
+            Map<String, Object> info = new LinkedHashMap<>();
+            info.put("features", result.features);
+            info.put("drawn", result.drawn);
+            info.put("points", result.points);
+            info.put("gridPixels", result.grid);
+            info.put("truncated", result.truncated);
+            f.put("previewInfo", info);
+            if (result.truncated) {
+                warnings.add("the preview of " + fileName + " is incomplete: it shows " + result.drawn + " of "
+                        + result.features + " features (the GeoJSON in " + DATA_DIR + "/ has all of them)");
+            }
+        } catch (Throwable t) {
+            warnings.add("no preview could be drawn for " + fileName + ": "
+                    + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
         }
     }
 

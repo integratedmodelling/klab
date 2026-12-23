@@ -33,9 +33,9 @@ import org.integratedmodelling.klab.rest.ObservationReference;
 
 /**
  * Downloads the results archive of a context (k.DL dataflow, datasets for every changed timeslice,
- * k.IM sources and a manifest linking them) from the engine and saves it where the user chooses.
- * The archive is built by the engine on the results already computed in the session: nothing is
- * run again.
+ * k.IM sources, report and project documentation, and a manifest linking them) from the engine and
+ * saves it where the user chooses. The archive is built by the engine on the results already
+ * computed in the session: nothing is run again.
  */
 public class ResultsArchiveExporter {
 
