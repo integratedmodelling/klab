@@ -310,7 +310,7 @@ public class VectorEncoder implements IResourceEncoder {
                 Object value = Boolean.TRUE;
 
                 if (idRequested != null) {
-                    String attrName = attributeNames.get(idRequested);
+                    String attrName = attributeNames.get(idRequested.toLowerCase());
                     if (attrName != null) {
                         value = feature.getAttribute(attrName);
                     }

@@ -184,6 +184,36 @@ public class Klab {
     }
 
     /**
+     * Reload a project from scratch in the modeller and in the engine, reading every k.IM file, the
+     * project properties and the resources again from disk. Call after the Eclipse project has been
+     * refreshed, so that Xtext sees the same files.
+     */
+    public void reloadProject(String projectName, File projectRoot) {
+
+        Activator.loader().reloadProject(projectRoot);
+
+        resourceCatalog.remove(projectName);
+        projectsSynchronized.remove(projectName);
+        synchronizeProjectResources(projectName, projectRoot);
+        projectsToRefresh.add(projectName);
+        resourceRefreshJob.schedule();
+        KlabNavigator.refresh();
+
+        if (Activator.engineMonitor().isRunning()) {
+            Activator.post((message) -> {
+                ProjectReference project = message.getPayload(ProjectReference.class);
+                if (project != null) {
+                    synchronizeProjectResources(Collections.singletonList(project));
+                    projectsToRefresh.add(projectName);
+                    resourceRefreshJob.schedule();
+                }
+                KlabNavigator.refresh();
+            }, IMessage.MessageClass.ProjectLifecycle, IMessage.Type.ReloadProject,
+                    new ProjectModificationRequest(projectName, null));
+        }
+    }
+
+    /**
      * Get all the resources in a project, with their updated status.
      * 
      * @param project

@@ -58,6 +58,7 @@ import org.integratedmodelling.klab.utils.Pair;
 import org.integratedmodelling.klab.utils.Range;
 import org.integratedmodelling.klab.utils.Triple;
 import org.geotools.api.style.ContrastMethod;
+import org.hortonmachine.gears.utils.colors.DefaultTables;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.core.io.support.ResourcePatternResolver;
@@ -79,6 +80,7 @@ public enum Renderer {
     // private Map<String, Style> styles = new HashMap<>();
     private StyleBuilder styleBuilder = new StyleBuilder();
     private ColorBrewer colorBrewer = new ColorBrewer();
+    private DefaultTables hmTables = new DefaultTables();
     private StyleFactory styleFactory = CommonFactoryFinder.getStyleFactory();
 
     Renderer() {
@@ -264,7 +266,20 @@ public enum Renderer {
                 if (name != null) {
 
                     boolean done = false;
-                    if (colorSchemata.containsKey(name)) {
+
+                    /*
+                     * HortonMachine color tables have precedence over the k.LAB ones.
+                     */
+                    HMColorTable hmTable = getHortonMachineTable(name, state, summary);
+                    if (hmTable != null) {
+                        done = true;
+                        values = hmTable.values;
+                        colors = hmTable.colors;
+                        labels = hmTable.labels;
+                        colormapType = hmTable.type;
+                    }
+
+                    if (!done && colorSchemata.containsKey(name)) {
 
                         ColorScheme scheme = colorSchemata.get(name);
                         Triple<double[], Color[], String[]> result = scheme.computeScheme(state, locator);
@@ -582,6 +597,142 @@ public enum Renderer {
         summary.setColormap(colormap);
 
         return new Pair<>(ret, null);
+    }
+
+    /**
+     * A HortonMachine color table converted to the arrays used to build the colormap.
+     */
+    private static class HMColorTable {
+        double[] values;
+        Color[] colors;
+        String[] labels;
+        int type;
+    }
+
+    /**
+     * Build the colormap for a state from a HortonMachine color table (see {@link DefaultTables}).
+     * The table lines can be:
+     * <ul>
+     * <li><code>r g b</code>: colors only, spread evenly from the minimum to the maximum of the
+     * data;</li>
+     * <li><code>value r g b</code>: categories, value can be <code>value:label</code>;</li>
+     * <li><code>value1 r1 g1 b1 value2 r2 g2 b2</code>: intervals, rendered as a ramp anchored to the
+     * given values.</li>
+     * </ul>
+     * When the state is categorical (has a data key) or boolean, only the colors are used, as the
+     * values of the table would not match the data.
+     *
+     * @return the table, or null if the name is not a HortonMachine table or it cannot be parsed.
+     */
+    private HMColorTable getHortonMachineTable(String name, IState state, StateSummary summary) {
+
+        String tableString = hmTables.getTableString(name);
+        if (tableString == null) {
+            return null;
+        }
+
+        List<Double> tableValues = new ArrayList<>();
+        List<Color> tableColors = new ArrayList<>();
+        List<String> tableLabels = new ArrayList<>();
+        boolean categories = false;
+        boolean hasValues = false;
+
+        try {
+            for(String line : tableString.split("\n")) {
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                String[] split = line.split("\\s+");
+                if (split.length == 3) {
+                    tableColors.add(new Color(Integer.parseInt(split[0]), Integer.parseInt(split[1]),
+                            Integer.parseInt(split[2])));
+                } else if (split.length == 4 || split.length == 8) {
+                    hasValues = true;
+                    categories = split.length == 4;
+                    for(int offset = 0; offset < split.length; offset += 4) {
+                        String valueString = split[offset];
+                        String label = null;
+                        int colon = valueString.indexOf(':');
+                        if (colon > 0) {
+                            label = valueString.substring(colon + 1);
+                            valueString = valueString.substring(0, colon);
+                        }
+                        double value = Double.parseDouble(valueString);
+                        Color color = new Color(Integer.parseInt(split[offset + 1]),
+                                Integer.parseInt(split[offset + 2]), Integer.parseInt(split[offset + 3]));
+                        // interval tables repeat the end of an interval as start of the next one
+                        int last = tableValues.size() - 1;
+                        if (last >= 0 && tableValues.get(last) == value && tableColors.get(last).equals(color)) {
+                            continue;
+                        }
+                        tableValues.add(value);
+                        tableColors.add(color);
+                        tableLabels.add(label == null ? formatValue(value) : label);
+                    }
+                }
+            }
+        } catch (NumberFormatException e) {
+            Logging.INSTANCE.warn("cannot parse the HortonMachine color table " + name + ": " + e.getMessage());
+            return null;
+        }
+
+        if (tableColors.isEmpty()) {
+            return null;
+        }
+
+        HMColorTable ret = new HMColorTable();
+
+        if (state.getType() == IArtifact.Type.BOOLEAN) {
+            ret.type = ColorMap.TYPE_VALUES;
+            ret.colors = new Color[]{tableColors.get(0), tableColors.get(tableColors.size() - 1)};
+            ret.values = new double[]{0.0, 1.0};
+            ret.labels = new String[]{Observations.NOT_PRESENT_LABEL, Observations.PRESENT_LABEL};
+            return ret;
+        }
+
+        if (state.getDataKey() != null) {
+            // colors only: values and labels come from the data key
+            int size = state.getDataKey().size();
+            ret.colors = new Color[size];
+            int n = tableColors.size();
+            for(int i = 0; i < size; i++) {
+                int index = size <= n ? (size == 1 ? 0 : (int) Math.round((double) i * (n - 1) / (size - 1))) : i % n;
+                ret.colors[i] = tableColors.get(index);
+            }
+            // as for the default colormaps of classified states: values are the data key indices
+            ret.type = ColorMap.TYPE_VALUES;
+            return ret;
+        }
+
+        ret.colors = tableColors.toArray(new Color[tableColors.size()]);
+        ret.values = new double[ret.colors.length];
+        ret.labels = new String[ret.colors.length];
+
+        if (hasValues) {
+            ret.type = categories ? ColorMap.TYPE_VALUES : ColorMap.TYPE_RAMP;
+            for(int i = 0; i < ret.values.length; i++) {
+                ret.values[i] = tableValues.get(i);
+                ret.labels[i] = tableLabels.get(i);
+            }
+        } else {
+            // colors only: spread them from min to max (both included)
+            ret.type = ColorMap.TYPE_RAMP;
+            double min = summary.getRange().get(0);
+            double max = summary.getRange().get(1);
+            for(int i = 0; i < ret.values.length; i++) {
+                ret.values[i] = ret.values.length == 1 ? min : min + (max - min) * i / (ret.values.length - 1);
+                ret.labels[i] = formatValue(ret.values[i]);
+            }
+        }
+
+        return ret;
+    }
+
+    private String formatValue(double value) {
+        NumberFormat format = NumberFormat.getNumberInstance();
+        format.setMaximumFractionDigits(4);
+        return format.format(value);
     }
 
     private Color[] getRandomColors(int size) {
