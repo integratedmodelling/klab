@@ -389,6 +389,13 @@ public abstract class ObservableKbox extends H2Kbox {
             }
             for (;;) {
                 concept = concept.getParent();
+                /*
+                 * getParent() follows one parent only: with multiple parents the chain may not
+                 * meet the base trait or an abstract concept before the top. Stop there.
+                 */
+                if (concept == null) {
+                    break;
+                }
                 ret.add(concept);
                 if (concept.isAbstract() || concept.equals(base)) {
                     break;
