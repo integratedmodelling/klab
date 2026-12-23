@@ -66,6 +66,7 @@ import org.integratedmodelling.klab.ide.navigator.model.beans.DisplayPriority;
 // import org.integratedmodelling.klab.ide.navigator.model.beans.ENotification;
 import org.integratedmodelling.klab.ide.navigator.model.beans.ERuntimeObject;
 import org.integratedmodelling.klab.ide.utils.Eclipse;
+import org.integratedmodelling.klab.ide.utils.ResultsArchiveExporter;
 import org.integratedmodelling.klab.rest.Capabilities;
 import org.integratedmodelling.klab.rest.ContextualizationNotification;
 import org.integratedmodelling.klab.rest.IdentityReference;
@@ -703,17 +704,26 @@ public class RuntimeView extends ViewPart {
                     items[i].dispose();
                 }
                 if ("Dataflow".equals(taskTree.getSelection()[0].getText())) {
-                    MenuItem newItem = new MenuItem(menu, SWT.NONE);
-                    newItem.setText("Export dataflow as a resource...");
-                    newItem.addSelectionListener(new SelectionListener(){
-
+                    // commented out since not implemented
+                    // MenuItem newItem = new MenuItem(menu, SWT.NONE);
+                    // newItem.setText("Export dataflow as a resource...");
+                    // newItem.addSelectionListener(new SelectionListener(){
+                    //
+                    //     @Override
+                    //     public void widgetSelected(SelectionEvent e) {
+                    //         exportDataflow();
+                    //     }
+                    //
+                    //     @Override
+                    //     public void widgetDefaultSelected(SelectionEvent e) {
+                    //     }
+                    // });
+                    MenuItem archiveItem = new MenuItem(menu, SWT.NONE);
+                    archiveItem.setText("Export results archive...");
+                    archiveItem.addSelectionListener(new SelectionAdapter(){
                         @Override
                         public void widgetSelected(SelectionEvent e) {
-                            exportDataflow();
-                        }
-
-                        @Override
-                        public void widgetDefaultSelected(SelectionEvent e) {
+                            ResultsArchiveExporter.export(currentContext);
                         }
                     });
                 }
@@ -889,10 +899,11 @@ public class RuntimeView extends ViewPart {
 
     }
 
-    private void exportDataflow() {
-        // TODO Auto-generated method stub
-        logger.debug("EXPORT DATAFLOW");
-    }
+    // commented out since not implemented
+    // private void exportDataflow() {
+    //     // TODO Auto-generated method stub
+    //     logger.debug("EXPORT DATAFLOW");
+    // }
 
     protected void handleSelection(Object o) {
         if (o instanceof ContextualizationNotification) {

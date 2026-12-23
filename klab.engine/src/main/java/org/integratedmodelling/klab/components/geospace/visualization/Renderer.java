@@ -110,6 +110,21 @@ public enum Renderer {
      * @param viewport
      */
     public BufferedImage render(IState state, ILocator locator, int[] viewport) {
+        return render(state, locator, viewport, true);
+    }
+
+    /**
+     * Render a given state to an image within a specified viewport.
+     * 
+     * @param state
+     * @param locator must specify a full spatial slice
+     * @param viewport
+     * @param labelSingleValues if true, a state with a single value and no nodata is drawn as its
+     *        value in large white text, as the explorer wants it over its map; if false, it is
+     *        painted in one color like any other map, for use outside the explorer (e.g. on a white
+     *        page, where the white text cannot be seen).
+     */
+    public BufferedImage render(IState state, ILocator locator, int[] viewport, boolean labelSingleValues) {
 
         if (state.getSpace() == null || !(state.getSpace() instanceof Space && ((Space) state.getSpace()).getGrid() != null)) {
             throw new IllegalArgumentException("cannot render a state as a map unless its space is gridded");
@@ -137,6 +152,12 @@ public enum Renderer {
             GridCoverageRenderer renderer = new GridCoverageRenderer(((Projection) projection).getCoordinateReferenceSystem(),
                     ((Envelope) envelope).getJTSEnvelope(), screenSize, w2s);
             Pair<RasterSymbolizer, String> rasterSymbolizer = getRasterSymbolizer(state, locator);
+            if (!labelSingleValues && rasterSymbolizer.getFirst() == null
+                    && !NO_DATA_MESSAGE.equals(rasterSymbolizer.getSecond())) {
+                StateSummary summary = Observations.INSTANCE.getStateSummary(state, locator);
+                rasterSymbolizer = new Pair<>(
+                        getSingleValueSymbolizer(summary.getRange().get(0), rasterSymbolizer.getSecond()), null);
+            }
             Rectangle imageBounds = new Rectangle(imagesize[0], imagesize[1]);
             BufferedImage image = new BufferedImage(imagesize[0], imagesize[1], BufferedImage.TYPE_INT_ARGB);
             Graphics2D gr = image.createGraphics();
@@ -160,6 +181,20 @@ public enum Renderer {
             throw new KlabInternalErrorException(e.getMessage());
         }
     }
+
+    /**
+     * Paint the cells with the passed value in one color.
+     */
+    private RasterSymbolizer getSingleValueSymbolizer(double value, String label) {
+        ColorMap colorMap = styleBuilder.createColorMap(new String[]{label, label}, new double[]{value - 0.5, value + 0.5},
+                new Color[]{SINGLE_VALUE_COLOR, SINGLE_VALUE_COLOR}, ColorMap.TYPE_RAMP);
+        return styleBuilder.createRasterSymbolizer(colorMap, 1.0);
+    }
+
+    /**
+     * Color for states that have a single value.
+     */
+    public static final Color SINGLE_VALUE_COLOR = new Color(0, 0, 255);
 
     public Pair<RasterSymbolizer, String> getRasterSymbolizer(IState state, ILocator locator) {
 
@@ -192,11 +227,7 @@ public enum Renderer {
 
             } else {
 
-                ColorMap colorMap = styleBuilder.createColorMap(new String[]{label, label},
-                        new double[]{summary.getRange().get(0) - 0.5, summary.getRange().get(0) + 0.5},
-                        new Color[]{new Color(0, 0, 255), new Color(0, 0, 255)}, ColorMap.TYPE_RAMP);
-                RasterSymbolizer ret = styleBuilder.createRasterSymbolizer(colorMap, 1.0);
-                return new Pair<>(ret, null);
+                return new Pair<>(getSingleValueSymbolizer(summary.getRange().get(0), label), null);
 
             }
         }

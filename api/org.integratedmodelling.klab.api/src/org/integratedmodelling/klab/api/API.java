@@ -947,7 +947,14 @@ public interface API {
 			 * Simplified provenance only includes artifacts with scale-annotated
 			 * wasDerivedBy relationships.
 			 */
-			PROVENANCE_SIMPLIFIED
+			PROVENANCE_SIMPLIFIED,
+			/**
+			 * Zip archive (application/zip) of the results computed in a context: the
+			 * k.DL dataflow, every exported dataset (each changed timeslice for states)
+			 * named after its actuator, the k.IM source used and a JSON manifest
+			 * linking them. Call on the root context observation.
+			 */
+			ARCHIVE
 		}
 
 		public static final String P_EXPORT = "{export}";

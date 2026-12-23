@@ -31,6 +31,7 @@ import org.integratedmodelling.klab.common.LogicalConnector;
 import org.integratedmodelling.klab.components.runtime.observations.Observation;
 import org.integratedmodelling.klab.engine.runtime.AbstractTask;
 import org.integratedmodelling.klab.engine.runtime.api.IRuntimeScope;
+import org.integratedmodelling.klab.engine.runtime.archive.KimSourceSnapshots;
 import org.integratedmodelling.klab.exceptions.KlabException;
 import org.integratedmodelling.klab.model.Annotation;
 import org.integratedmodelling.klab.owl.Observable;
@@ -244,6 +245,11 @@ public class Dataflow extends Actuator implements IDataflow<IArtifact> {
          * is normally one initialization actuator plus any additional process scheduling enqueued
          * by resolving inferred change in occurrent contexts.
          */
+        if (!trivial) {
+            // keep the k.IM used by this run for the results archive
+            KimSourceSnapshots.record(this, session);
+        }
+
         IArtifact ret = null;
         try {
             ret = Klab.INSTANCE.getRuntimeProvider().compute(this, scale.initialization(), scope).get();

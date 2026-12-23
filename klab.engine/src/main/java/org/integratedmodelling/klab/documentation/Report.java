@@ -176,6 +176,20 @@ public class Report implements IReport {
 		return ret;
 	}
 
+	/*
+	 * k.IM tables inserted as markdown, numbered in order of first mention so that
+	 * captions and links agree
+	 */
+	private Map<String, Integer> tableNumbers = new HashMap<>();
+
+	/**
+	 * The number of the k.IM table with the passed tag in the report, assigned on
+	 * first request.
+	 */
+	public int getTableNumber(String tag) {
+		return tableNumbers.computeIfAbsent(tag, t -> tableNumbers.size() + 1);
+	}
+
 	public void setReferenceType(String reference, RefType type) {
 		Set<String> set = refTypes.get(type);
 		if (set == null) {
@@ -701,7 +715,8 @@ public class Report implements IReport {
 			notify(node);
 		}
 
-		return ref == null ? null : nodes.get(ref.getDoi());
+		// a reference cited before is not added again, but must still be returned so it can be linked
+		return ref == null ? nodes.get(reference.get("key").toString()) : nodes.get(ref.getDoi());
 	}
 
 	public void notify(DocumentationNode node) {
