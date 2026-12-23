@@ -169,6 +169,9 @@ public class ReportSection extends ReportElement implements Section {
             ReportElement linked = scope.references.get(ref);
             if (linked != null) {
                 appendContent(Report.ANCHOR_PATTERN.replace("{type}", linked.getType().name()).replace("{id}", linked.getId()));
+            } else if (report.getReferenceType(ref) == RefType.TABLE) {
+                // a k.IM table inserted as markdown by table(): it has no element to link, only a number
+                appendContent("Table " + report.getTableNumber(ref));
             }
         }
     }
@@ -207,9 +210,16 @@ public class ReportSection extends ReportElement implements Section {
                 }
                 appendContent("\n");
             }
-            appendContent("[[#" + RefType.TABLE.name().toLowerCase() + ":" + args.getUnnamedArguments().get(1) + "] "
-                    + (args.getUnnamedArguments().size() > 2 ? (" " + args.getUnnamedArguments().get(2).toString()) : "") + "]");
-            appendContent("{#" + RefType.TABLE.name().toLowerCase() + ":" + args.getUnnamedArguments().get(1) + " text-align: center}\n\n");
+            /*
+             * Caption. This used to be flexmark's enumerated reference syntax, but without a
+             * format definition that renders as "[table 1]", and nothing could link to it: number
+             * the table here instead, so that links made with @link/@reference agree.
+             */
+            String tag = args.getUnnamedArguments().get(1).toString();
+            String caption = args.getUnnamedArguments().size() > 2 ? args.getUnnamedArguments().get(2).toString() : null;
+            String label = "Table " + report.getTableNumber(tag);
+            // the blank line ends the markdown table, so the caption is a paragraph of its own
+            appendContent("\n" + (caption == null ? "**" + label + "**" : "**" + label + ".** " + caption) + "\n\n");
 
         } else {
 

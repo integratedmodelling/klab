@@ -1038,6 +1038,8 @@ public class RuntimeBehavior {
                                 throw new KlabIllegalArgumentException(
                                         "cannot use additional observer " + o + " as a context parameter");
                             }
+                        } else if (!contextDefinition.isEmpty() && (mo instanceof IModel || mo instanceof IViewModel)) {
+                            observationArguments.add(((IKimObject) mo).getName());
                         } else if (mo instanceof INamespace) {
 
                             /*
